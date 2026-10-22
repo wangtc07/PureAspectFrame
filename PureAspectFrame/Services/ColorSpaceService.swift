@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 /// 提供色彩空間轉換 (Display P3 -> sRGB) 與 EXIF/ICC 元資料無損寫回管線服務
-public final class ColorSpaceService: Sendable {
+public nonisolated final class ColorSpaceService: Sendable {
     
     /// 將 CGImage 轉換為標準 sRGB 色彩空間，避免在不支援廣色域的 SNS 或平台上產生發灰或偏色
     public static func convertTosRGB(_ image: CGImage) -> CGImage? {

@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// 畫布與相片渲染輸出引擎 (nonisolated thin wrapper around FrameScene + FramePainter)
-public final class ImageRendererService: Sendable {
+public nonisolated final class ImageRendererService: Sendable {
     
     /// 渲染單張畫布 (CGImage)
     public static func render(

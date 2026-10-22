@@ -50,7 +50,7 @@ public nonisolated final class ExportRenderer: Sendable {
         format: ExportFormat = .sns
     ) async throws -> [CGImage] {
         try await Task.detached(priority: .userInitiated) {
-            let isBackground = !Thread.isMainThread
+            let isBackground = (pthread_main_np() == 0)
             lastExecutionWasOffMainThread = isBackground
             #if DEBUG
             assert(isBackground, "Export rendering must be performed off the main thread")

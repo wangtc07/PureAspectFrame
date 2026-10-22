@@ -1,10 +1,12 @@
 import CoreGraphics
 import Foundation
 import Observation
+import SwiftData
 
 @MainActor
 @Observable
 public final class EditSession {
+    public let batchID: UUID
     public private(set) var entries: [PhotoEntry]
     public var selectedPhotoID: PhotoEntry.ID?
     public private(set) var committed: EditSnapshot
@@ -14,8 +16,10 @@ public final class EditSession {
 
     public init(
         entries: [PhotoEntry] = [],
-        document: FrameDocument = FrameDocument()
+        document: FrameDocument = FrameDocument(),
+        batchID: UUID = UUID()
     ) {
+        self.batchID = batchID
         self.entries = entries
         self.selectedPhotoID = entries.first?.id
         var initialCrops: [PhotoEntry.ID: CropTransform] = [:]
@@ -168,5 +172,84 @@ public final class EditSession {
         guard canRedo, let next = redoStack.popLast() else { return }
         undoStack.append(committed)
         committed = next
+    }
+
+    public func leave() {
+        activeDraft = nil
+    }
+
+    /// 批次匯出所有照片，全部成功才在同一個交易中 upsert 寫入 SwiftData
+    @discardableResult
+    public func export(
+        _ format: ExportFormat = .sns,
+        recordingIn context: ModelContext,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
+    ) async throws -> [URL] {
+        guard !entries.isEmpty else { return [] }
+
+        // 1. 全部相片預先渲染並寫入暫存檔，任何一張失敗立即拋出，不寫入 SwiftData
+        var renderedFileURLs: [URL] = []
+        var renderedSnapshots: [(entry: PhotoEntry, fileURLs: [URL])] = []
+
+        for entry in entries {
+            let scene = FrameScene(
+                document: displayedDocument,
+                photoPixelSize: entry.pixelSize,
+                crop: crop(for: entry.id),
+                format: format
+            )
+            let slices: [CGImage]
+            if let customHandler = renderSliceHandler {
+                slices = try await customHandler(scene, entry.cgImage)
+            } else {
+                slices = try await ExportRenderer.render(
+                    scene: scene,
+                    assets: [entry.cgImage],
+                    format: format
+                )
+            }
+            guard !slices.isEmpty else {
+                throw ExportError.imageGenerationFailed
+            }
+
+            var entryURLs: [URL] = []
+            for slice in slices {
+                let url = try ExportShareService.writeShareJPEG(image: slice, exif: entry.exif)
+                entryURLs.append(url)
+            }
+            renderedFileURLs.append(contentsOf: entryURLs)
+            renderedSnapshots.append((entry: entry, fileURLs: entryURLs))
+        }
+
+        // 2. 全部成功，在同一個交易中執行 upsert
+        for item in renderedSnapshots {
+            let entryID = item.entry.id
+            let descriptor = FetchDescriptor<ArtworkRecord>(
+                predicate: #Predicate<ArtworkRecord> { $0.id == entryID }
+            )
+            let existing = try context.fetch(descriptor).first
+            let record: ArtworkRecord
+            if let found = existing {
+                record = found
+            } else {
+                record = ArtworkRecord(
+                    id: entryID,
+                    title: "Untitled",
+                    storagePolicy: .settingsOnly,
+                    assetLocalIdentifier: item.entry.assetLocalIdentifier,
+                    batchID: batchID
+                )
+                context.insert(record)
+            }
+
+            record.batchID = batchID
+            record.setSnapshot(
+                document: displayedDocument,
+                crops: [entryID: crop(for: entryID)]
+            )
+        }
+
+        try context.save()
+        return renderedFileURLs
     }
 }
