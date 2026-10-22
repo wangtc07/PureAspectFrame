@@ -129,6 +129,104 @@ struct FrameSceneTests {
         #expect(scene.display.height > 0)
     }
 
+    @Test func w6DisplayDragWritesBackMarginsAndKeepsWhiteRing() throws {
+        var stack = LayerStack()
+        let whiteBorderID = try stack.addBorder(color: .white, sizing: .equal(Percent(5)))
+        let blackBorderID = try stack.addBorder(
+            color: .black,
+            sizing: .perSide(EdgeValues(top: Percent(12), bottom: Percent(12), left: Percent(12), right: Percent(12)))
+        )
+        var document = FrameDocument(layers: stack)
+        let initialScene = FrameScene(document: document, photoPixelSize: landscape)
+
+        #expect(initialScene.canvasSize == PixelRect(x: 0, y: 0, width: 1920, height: 1433))
+        #expect(initialScene.display == PixelRect(x: 230, y: 230, width: 1460, height: 973))
+        #expect(initialScene.ringFrames.map(\.left) == [96, 230])
+
+        invertDisplayDrag(
+            currentScene: initialScene,
+            ringID: blackBorderID,
+            in: &document,
+            translation: CGPoint(x: 40, y: 0)
+        )
+
+        let blackBorder = try #require(document.layers.border(blackBorderID))
+        let perSide = blackBorder.sizing.convertedToPerSide()
+
+        // 270 / 1920 = 14.0625%
+        #expect(abs(perSide.left.value - (270.0 / 1920.0 * 100.0)) < 1e-4)
+        #expect(abs(perSide.left.value - 14.0625) < 1e-4)
+
+        // 190 / 1920 = 9.8958%
+        #expect(abs(perSide.right.value - (190.0 / 1920.0 * 100.0)) < 1e-4)
+        #expect(abs(perSide.right.value - 9.8958333) < 1e-3)
+
+        let newScene = FrameScene(document: document, photoPixelSize: landscape)
+        #expect(newScene.canvasSize == initialScene.canvasSize)
+        #expect(abs(newScene.display.x - 270) <= 1)
+        #expect(abs((newScene.canvasSize.width - newScene.display.maxX) - 190) <= 1)
+        #expect(newScene.display.x == 270)
+        #expect(newScene.canvasSize.width - newScene.display.maxX == 190)
+
+        let whiteBorder = try #require(document.layers.border(whiteBorderID))
+        #expect(whiteBorder.sizing == .equal(Percent(5)))
+        #expect(newScene.ringFrames[0].left == 96)
+    }
+
+    @Test func randomTwoHundredDisplayDragInversionsHaveAtMostOnePixelError() throws {
+        var rng = SplitMix(state: 0xA11CE)
+        for index in 0..<200 {
+            var stack = LayerStack()
+            let topPct = 2.0 + Double(rng.next(25))
+            let botPct = 2.0 + Double(rng.next(25))
+            let leftPct = 2.0 + Double(rng.next(25))
+            let rightPct = 2.0 + Double(rng.next(25))
+
+            let borderID = try stack.addBorder(
+                color: .black,
+                sizing: .perSide(EdgeValues(
+                    top: Percent(topPct),
+                    bottom: Percent(botPct),
+                    left: Percent(leftPct),
+                    right: Percent(rightPct)
+                ))
+            )
+
+            var doc = FrameDocument(layers: stack)
+            let photoWidth = 1000 + Int(rng.next(4000))
+            let photoHeight = 1000 + Int(rng.next(4000))
+            let photoSize = CGSize(width: photoWidth, height: photoHeight)
+
+            let scene = FrameScene(document: doc, photoPixelSize: photoSize)
+            guard scene.display.width > 0, scene.display.height > 0 else { continue }
+
+            let dx = Double(Int(rng.next(41)) - 20)
+            let dy = Double(Int(rng.next(41)) - 20)
+
+            let ring = scene.ringFrames[0]
+            guard ring.left + Int(dx) > 0,
+                  ring.right - Int(dx) > 0,
+                  ring.top + Int(dy) > 0,
+                  ring.bottom - Int(dy) > 0 else {
+                continue
+            }
+
+            invertDisplayDrag(
+                currentScene: scene,
+                ringID: borderID,
+                in: &doc,
+                translation: CGPoint(x: dx, y: dy)
+            )
+
+            let invertedScene = FrameScene(document: doc, photoPixelSize: photoSize)
+            let expectedX = scene.display.x + Int(dx)
+            let expectedY = scene.display.y + Int(dy)
+
+            #expect(abs(invertedScene.display.x - expectedX) <= 1, "case \(index) x mismatch")
+            #expect(abs(invertedScene.display.y - expectedY) <= 1, "case \(index) y mismatch")
+        }
+    }
+
     @Test func w8TwoPhotosShareTheDriverAndCropsStayApart() throws {
         var stack = LayerStack()
         _ = try stack.addBorder(color: .white, sizing: ratio(.r1x1, minimum: 5, role: .drives))
