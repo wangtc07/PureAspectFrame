@@ -19,6 +19,9 @@ public final class FrameTemplate {
     // 切割設定以 JSON 格式持久化
     public var splitSettingsJSON: String
     
+    /// v3 文件 JSON（Optional 以利 SwiftData 輕量遷移）
+    public var documentJSON: String?
+    
     public var isBuiltIn: Bool
     public var createdAt: Date
     
@@ -32,6 +35,8 @@ public final class FrameTemplate {
         backgroundMode: BackgroundMode = .white,
         footerSettings: FooterSettings = FooterSettings(),
         splitSettings: SplitSettings = SplitSettings(),
+        documentJSON: String? = nil,
+        document: FrameDocument? = nil,
         isBuiltIn: Bool = false,
         createdAt: Date = Date()
     ) {
@@ -46,6 +51,12 @@ public final class FrameTemplate {
         self.backgroundModeJSON = (try? String(data: encoder.encode(backgroundMode), encoding: .utf8)) ?? "{}"
         self.footerSettingsJSON = (try? String(data: encoder.encode(footerSettings), encoding: .utf8)) ?? "{}"
         self.splitSettingsJSON = (try? String(data: encoder.encode(splitSettings), encoding: .utf8)) ?? "{}"
+        
+        if let doc = document, let data = try? encoder.encode(doc) {
+            self.documentJSON = String(decoding: data, as: UTF8.self)
+        } else {
+            self.documentJSON = documentJSON
+        }
         
         self.isBuiltIn = isBuiltIn
         self.createdAt = createdAt
@@ -89,5 +100,26 @@ public final class FrameTemplate {
             return SplitSettings()
         }
         return settings
+    }
+
+    public var document: FrameDocument {
+        if let json = documentJSON, let data = json.data(using: .utf8),
+           let doc = try? JSONDecoder().decode(FrameDocument.self, from: data) {
+            return doc
+        }
+        let dict: [String: Any] = [
+            "canvasRatio": canvasRatioRaw,
+            "internalRatio": internalRatioRaw,
+            "isZeroCrop": isZeroCrop,
+            "borderSettingsJSON": borderSettingsJSON,
+            "backgroundModeJSON": backgroundModeJSON,
+            "footerSettingsJSON": footerSettingsJSON,
+            "splitSettingsJSON": splitSettingsJSON
+        ]
+        if let payloadData = try? JSONSerialization.data(withJSONObject: dict),
+           let migrated = try? LegacyV1.migrate(payloadData) {
+            return migrated.document
+        }
+        return FrameDocument()
     }
 }
