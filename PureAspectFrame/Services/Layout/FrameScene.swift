@@ -90,7 +90,8 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         let unit = unitLayout(edges: edges, photoAspect: photoAspect, canvasAspect: canvasAspect)
             ?? UnitLayout(canvas: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGRect(x: 0, y: 0, width: 1, height: 1))
 
-        let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels)
+        let splitCount = document.layers.split?.count ?? 1
+        let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels, splitCount: splitCount)
         let driven = canvasAspect != nil
         let pixel = pixelLayout(
             unit: unit,
@@ -139,6 +140,23 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             frostRadiusPixels = 0
         }
         backgroundColor = document.background.color
+    }
+
+    public init(
+        document: FrameDocument,
+        photoPixelSize: CGSize,
+        crop: CropTransform = .identity,
+        format: ExportFormat
+    ) {
+        let temp = FrameScene(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: .sns)
+        let pixels = format.resolution(
+            unitCanvas: temp.unitCanvas,
+            unitDisplay: temp.unitDisplay,
+            splitCount: temp.slices.count,
+            gapPercent: Double(temp.fileGap),
+            photoPixelSize: photoPixelSize
+        )
+        self.init(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: pixels)
     }
 
     public func hitTest(x: Int, y: Int) -> HitTarget {
@@ -315,11 +333,14 @@ private nonisolated func largestUniformScale(
     return lo
 }
 
-private nonisolated func resolvedLongEdge(unitCanvas: CGRect, pixels: ScenePixels) -> Int {
+private nonisolated func resolvedLongEdge(unitCanvas: CGRect, pixels: ScenePixels, splitCount: Int = 1) -> Int {
     switch pixels {
     case .longEdge(let value):
         return max(1, value)
     case .sns:
+        if splitCount > 1 {
+            return splitCount * 1080
+        }
         let ratio = unitCanvas.height > 0 ? unitCanvas.width / unitCanvas.height : 1
         if abs(ratio - 1) < 1e-9 { return 1080 }
         if ratio > 1 { return 1920 }
