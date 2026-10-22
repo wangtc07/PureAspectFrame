@@ -433,11 +433,10 @@ struct UIWorkflowTests {
     }
 
     @Test func testSNSPreviewViewPlatformFeaturesAndGestures() {
-        // 1. 驗證各社群平台規範常數
-        #expect(SNSTargetPlatform.instagram.postCornerRadius == 0)
-        #expect(SNSTargetPlatform.threads.postCornerRadius == 12)
-        #expect(SNSTargetPlatform.xTwitter.postCornerRadius == 16)
-        #expect(SNSTargetPlatform.redBook.postCornerRadius == 8)
+        // 1. 驗證各社群平台規範常數（依據 SNSDisplaySpec 唯一真理來源）
+        #expect(SNSDisplaySpec.spec(for: .instagram).previewCornerRadius == 0)
+        #expect(SNSDisplaySpec.spec(for: .threads).previewCornerRadius == 12)
+        #expect(SNSDisplaySpec.spec(for: .x).previewCornerRadius == 12)
 
         // 2. 驗證 Threads 雙圖捏合縫合幾何計算
         #expect(SNSPreviewView.threadsGap(isMerged: false) == 6.0)
@@ -458,7 +457,7 @@ struct UIWorkflowTests {
     }
 
     @Test func testSNSPreviewDynamicAspectRatioCalculations() {
-        // 1. Instagram 滿版寬度下依實際圖片比例動態計算高度 (1.91:1 ~ 3:4 範圍)
+        // 1. Instagram 滿版寬度下依實際圖片比例動態計算高度 (1.91:1 ~ 0.8:1 範圍)
         let screenWidth: CGFloat = 400.0
         // 3:2 橫圖 (1.5) -> 400 / 1.5 = 266.67
         let igLandscapeH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 1.5)
@@ -472,6 +471,10 @@ struct UIWorkflowTests {
         let igPortraitH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 0.8)
         #expect(abs(igPortraitH - 500.0) < 0.1)
 
+        // 超出下緣 (0.7) 夾限於 0.8 -> 400 / 0.8 = 500
+        let igOverTallH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 0.7)
+        #expect(abs(igOverTallH - 500.0) < 0.1)
+
         // 2. Threads 水平滾動多圖：固定輪播高度下，每張切片寬度依圖片真實比例動態計算
         let threadsH: CGFloat = 330.0
         let threads2x3Size = SNSPreviewView.threadsCarouselItemSize(carouselHeight: threadsH, imageAspectRatio: 2.0 / 3.0)
@@ -481,12 +484,11 @@ struct UIWorkflowTests {
         let threads4x5Size = SNSPreviewView.threadsCarouselItemSize(carouselHeight: threadsH, imageAspectRatio: 0.8)
         #expect(abs(threads4x5Size.width - 264.0) < 0.1)
 
-        // 3. X (Twitter) 水平滾動多圖：固定高度下依實際比例計算寬度，且多圖間隙為 4pt、圓角為 12pt
+        // 3. X (Twitter) 水平滾動多圖：固定高度下依實際比例計算寬度，且圓角為 12pt
         let xH: CGFloat = 330.0
         let x2x3Size = SNSPreviewView.xTwitterCarouselItemSize(carouselHeight: xH, imageAspectRatio: 2.0 / 3.0)
         #expect(abs(x2x3Size.width - 220.0) < 0.1)
         #expect(abs(x2x3Size.height - 330.0) < 0.1)
-        #expect(SNSPreviewView.xTwitterCarouselGap == 4.0)
         #expect(SNSPreviewView.xTwitterMediaCornerRadius == 12.0)
 
         // 4. 驗證貼文區域中性假資料（帳號、日期符號內文）、左上角 X 關閉按鈕與各平台真實互動/分享圖示列
@@ -496,7 +498,7 @@ struct UIWorkflowTests {
         // 5. 驗證從實際 SNS 官方 SVG 向量路徑繪製之圖示 (Instagram / Threads / X) 皆能產生有效非空向量路徑
         #expect(SNSPreviewView.officialActionIcons(for: .instagram) == [.igHeart, .igComment, .igRepost, .igShare, .igBookmark])
         #expect(SNSPreviewView.officialActionIcons(for: .threads) == [.igHeart, .igComment, .igRepost, .igShare])
-        #expect(SNSPreviewView.officialActionIcons(for: .xTwitter) == [.xReply, .xRetweet, .xHeart, .xBookmark, .xShare])
+        #expect(SNSPreviewView.officialActionIcons(for: .x) == [.xReply, .xRetweet, .xHeart, .xBookmark, .xShare])
 
         let targetRect = CGRect(x: 0, y: 0, width: 24, height: 24)
         for icon in SNSOfficialIcon.allCases {
