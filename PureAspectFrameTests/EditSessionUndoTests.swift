@@ -1,0 +1,182 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import PureAspectFrame
+
+@MainActor
+struct EditSessionUndoTests {
+    private let landscape = CGSize(width: 6000, height: 4000)
+    private let portrait = CGSize(width: 4000, height: 6000)
+
+    @Test func optionAdjustment100DragsDoesNotAddToHistoryUntilToolCommit() throws {
+        let photo = PhotoEntry(pixelSize: landscape)
+        let session = EditSession(entries: [photo])
+        session.enter(.new(.border))
+
+        let borderID = try #require(session.displayedDocument.layers.borders.first?.id)
+
+        session.beginOption()
+        for i in 1...100 {
+            session.edit { snapshot in
+                try? snapshot.document.layers.setSizing(.equal(Percent(Double(i % 40 + 1))), on: borderID)
+            }
+        }
+        session.confirmOption()
+
+        #expect(session.undoStack.count == 0)
+        #expect(!session.canUndo)
+
+        session.commit()
+
+        #expect(session.undoStack.count == 1)
+        #expect(session.canUndo)
+        #expect(!session.hasActiveToolDraft)
+    }
+
+    @Test func optionCancelRevertsToOptionCheckpointWhileKeepingPriorConfirmedOptions() throws {
+        var stack = LayerStack()
+        let initialBorderID = try stack.addBorder(color: .white, sizing: .equal(Percent(5)))
+        let doc = FrameDocument(layers: stack)
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)], document: doc)
+
+        session.enter(.existing(.border(initialBorderID)))
+
+        // Option 1: change color to red and confirm
+        session.beginOption()
+        session.edit { snapshot in
+            snapshot.document.layers.setAppearance(
+                color: RGBColor(red: 1, green: 0, blue: 0),
+                opacity: 1,
+                on: initialBorderID
+            )
+        }
+        session.confirmOption()
+
+        // Option 2: change width to 20% then cancel
+        session.beginOption()
+        session.edit { snapshot in
+            try? snapshot.document.layers.setSizing(.equal(Percent(20)), on: initialBorderID)
+        }
+        session.cancelOption()
+
+        let draftBorder = try #require(session.displayedDocument.layers.border(initialBorderID))
+        #expect(draftBorder.sizing == .equal(Percent(5)))
+        #expect(draftBorder.color == RGBColor(red: 1, green: 0, blue: 0))
+
+        session.commit()
+        let committedBorder = try #require(session.committed.document.layers.border(initialBorderID))
+        #expect(committedBorder.sizing == .equal(Percent(5)))
+        #expect(committedBorder.color == RGBColor(red: 1, green: 0, blue: 0))
+    }
+
+    @Test func toolCancelRevertsCommittedAndNewBorderCountUnchanged() throws {
+        var stack = LayerStack()
+        _ = try stack.addBorder(color: .white, sizing: .equal(Percent(5)))
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)], document: FrameDocument(layers: stack))
+
+        session.enter(.new(.border))
+        #expect(session.displayedDocument.layers.borders.count == 2)
+        #expect(session.committed.document.layers.borders.count == 1)
+
+        session.cancel()
+        #expect(!session.hasActiveToolDraft)
+        #expect(session.committed.document.layers.borders.count == 1)
+        #expect(session.displayedDocument.layers.borders.count == 1)
+        #expect(session.undoStack.count == 0)
+    }
+
+    @Test func commitClearsRedoStack() throws {
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)])
+        session.enter(.new(.border))
+        session.commit()
+        #expect(session.undoStack.count == 1)
+
+        session.undo()
+        #expect(session.canRedo)
+        #expect(session.redoStack.count == 1)
+
+        session.enter(.new(.border))
+        session.commit()
+        #expect(session.redoStack.isEmpty)
+        #expect(!session.canRedo)
+    }
+
+    @Test func undoDisabledWhileInToolDraft() throws {
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)])
+        session.enter(.new(.border))
+        session.commit()
+        #expect(session.canUndo)
+
+        session.enter(.photo)
+        #expect(!session.canUndo)
+        #expect(!session.canRedo)
+
+        session.undo()
+        #expect(session.undoStack.count == 1)
+
+        session.cancel()
+        #expect(session.canUndo)
+    }
+
+    @Test func displayedSceneReflectsDraftImmediately() throws {
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)])
+        #expect(session.displayedScene.ringFrames.isEmpty)
+
+        session.enter(.new(.border))
+        #expect(session.displayedScene.ringFrames.count == 1)
+
+        session.cancel()
+        #expect(session.displayedScene.ringFrames.isEmpty)
+    }
+
+    @Test func noChangeCommitDoesNotAddToUndoStack() throws {
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)])
+        session.enter(.photo)
+        session.commit()
+        #expect(session.undoStack.isEmpty)
+    }
+
+    @Test func batchMultiPhotoImportAndIdentityCropAndNoDemoExif() throws {
+        let entry1 = PhotoEntry(pixelSize: landscape)
+        let entry2 = PhotoEntry(pixelSize: portrait)
+        let session = EditSession(entries: [entry1, entry2])
+
+        #expect(session.entries.count == 2)
+        #expect(session.entries[0].exif == nil)
+        #expect(session.entries[1].exif == nil)
+        #expect(session.crop(for: entry1.id) == CropTransform.identity)
+        #expect(session.crop(for: entry2.id) == CropTransform.identity)
+
+        session.receive(exif: ExifMetadata(make: "Sony", model: "ILCE-7RM5"), for: entry1.id)
+        #expect(session.entries[0].exif?.make == "Sony")
+        #expect(session.entries[1].exif == nil)
+    }
+
+    @Test func w8TwoPhotosShareDocumentAndIndependentCrops() throws {
+        var stack = LayerStack()
+        _ = try stack.addBorder(color: .white, sizing: .ratio(RatioSizing(
+            aspect: .r1x1,
+            minimum: EdgeValues(top: Percent(5), bottom: Percent(5), left: Percent(5), right: Percent(5)),
+            role: .drives
+        )))
+        let doc = FrameDocument(layers: stack)
+        let entry1 = PhotoEntry(pixelSize: landscape)
+        let entry2 = PhotoEntry(pixelSize: portrait)
+        let session = EditSession(entries: [entry1, entry2], document: doc)
+
+        session.editCrop(for: entry2.id) { crop in
+            crop = CropTransform(scale: 4, offsetX: 0.1, offsetY: -0.1)
+        }
+
+        #expect(session.crop(for: entry1.id) == CropTransform.identity)
+        #expect(session.crop(for: entry2.id).scale == 4)
+
+        let scene1 = session.scene(for: entry1.id, format: .sns)
+        let scene2 = session.scene(for: entry2.id, format: .sns)
+
+        #expect(scene1.canvasSize == PixelRect(x: 0, y: 0, width: 1080, height: 1080))
+        #expect(scene2.canvasSize == PixelRect(x: 0, y: 0, width: 1080, height: 1080))
+        #expect(scene1.display == PixelRect(x: 54, y: 54, width: 972, height: 648))
+        #expect(scene2.display == PixelRect(x: 216, y: 54, width: 648, height: 972))
+    }
+}
