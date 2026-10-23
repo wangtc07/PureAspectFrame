@@ -200,4 +200,18 @@ struct EditSessionUndoTests {
         #expect(session.displayedDocument.layers.infos[.photoTop] == nil)
         #expect(session.activeDraft?.target == .existing(.info(.frameLeft)))
     }
+
+    @Test func keyboardLiftClearsTheKeysAndAddsAGap() {
+        #expect(EditorView.keyboardOverlap(screenMaxY: 800, keyboardMinY: 800) == 0)
+        #expect(EditorView.keyboardOverlap(screenMaxY: 800, keyboardMinY: 900) == 0)
+        #expect(EditorView.keyboardOverlap(screenMaxY: 800, keyboardMinY: 460) == 340)
+        #expect(EditorView.keyboardDismissGap >= 8)
+        #expect(EditorView.keyboardContentInset(overlap: 0) == 0)
+        #expect(EditorView.keyboardContentInset(overlap: 340) == 340 + EditorView.keyboardDismissGap)
+    }
+
+    @Test func keyboardLiftUsesTheNotificationCurve() {
+        #expect(KeyboardMotion.animationOptions(curveRaw: 7) == (UInt(7) << 16))
+        #expect(KeyboardMotion.animationOptions(curveRaw: 0) == 0)
+    }
 }

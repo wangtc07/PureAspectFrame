@@ -8,6 +8,7 @@ public struct EditorOptionAdjustViews: View {
     var option: ActiveOption
     var onRetarget: (ToolTarget) -> Void
     @FocusState private var isSignatureFieldFocused: Bool
+    @State private var signaturePickerItem: PhotosPickerItem?
 
     public init(
         session: EditSession,
@@ -483,18 +484,39 @@ public struct EditorOptionAdjustViews: View {
             return AnyView(EmptyView())
         }
         let isVertical = (slot == .photoLeft || slot == .photoRight || slot == .frameLeft || slot == .frameRight)
+        let filled = bar.regions.enumerated().filter { !$0.element.bricks.isEmpty }
         return AnyView(
-            VStack(spacing: 8) {
-                Text(isVertical ? "區塊對齊 (上／中／下)" : "區塊對齊 (前／中／後)")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(isVertical ? "各段對齊：上／中／下" : "各段對齊：前／中／後")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                HStack {
-                    ForEach(0..<min(3, bar.regions.count), id: \.self) { idx in
-                        let r = bar.regions[idx]
-                        Text("區塊 \(idx + 1): \(r.bricks.count) 項")
-                            .font(.caption)
-                            .padding(6)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                if filled.isEmpty {
+                    Text("先到「內容」加入元素。間隔會把一行分成最多三段。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(filled, id: \.offset) { idx, region in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("第 \(idx + 1) 段・\(region.bricks.count) 項")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Picker("對齊", selection: Binding(
+                                get: { region.alignment },
+                                set: { alignment in
+                                    session.edit { snapshot in
+                                        guard var updated = snapshot.document.layers.infos[slot],
+                                              updated.regions.indices.contains(idx) else { return }
+                                        updated.regions[idx].alignment = alignment
+                                        snapshot.document.layers.setInfo(updated, at: slot)
+                                    }
+                                }
+                            )) {
+                                Text(isVertical ? "上" : "前").tag(InfoAlignment.leading)
+                                Text("中").tag(InfoAlignment.center)
+                                Text(isVertical ? "下" : "後").tag(InfoAlignment.trailing)
+                            }
+                            .pickerStyle(.segmented)
+                        }
                     }
                 }
             }
@@ -510,9 +532,10 @@ public struct EditorOptionAdjustViews: View {
     }
 
     private var infoRotationView: some View {
-        Text("直排文字將以整塊旋轉 90° 呈現")
+        Text("選左或右時，整段文字會轉 90°。橫向的上、下不會轉，這裡沒有另外的開關。")
             .font(.footnote)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var infoLensOverrideView: some View {
@@ -561,11 +584,20 @@ public struct EditorOptionAdjustViews: View {
     }
 
     private var infoSignatureView: some View {
-        // D5: 鍵盤上方收起按鈕，不擋視野
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("個性簽名")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            signatureInputRow
+        }
+        .onChange(of: signaturePickerItem) { _, item in
+            guard let item else { return }
+            Task { await importSignatureImage(item) }
+        }
+    }
+
+    private var signatureInputRow: some View {
+        HStack(spacing: 10) {
             TextField(
                 "簽名文字",
                 text: Binding(
@@ -577,16 +609,52 @@ public struct EditorOptionAdjustViews: View {
                     }
                 )
             )
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
+            .font(.body)
             .focused($isSignatureFieldFocused)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") {
-                        isSignatureFieldFocused = false
-                    }
-                }
+
+            if let data = session.displayedDocument.signatureImagePNG,
+               let image = SignatureImage.image(from: data) {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 36, height: 28)
             }
+
+            if session.displayedDocument.signatureImagePNG != nil {
+                Button {
+                    session.edit { snapshot in
+                        snapshot.document.signatureImagePNG = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除簽名圖片")
+            }
+
+            PhotosPicker(selection: $signaturePickerItem, matching: .images) {
+                Image(systemName: "photo.badge.plus")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("上傳透明簽名圖片")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+        )
+    }
+
+    private func importSignatureImage(_ item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let png = SignatureImage.normalizedPNG(data) else { return }
+        session.edit { snapshot in
+            snapshot.document.signatureImagePNG = png
         }
     }
 

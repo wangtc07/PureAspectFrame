@@ -87,6 +87,12 @@ public nonisolated enum FramePainter {
                     into: context
                 )
             }
+            if let rect = frame.signatureImageRect,
+               rect.width > 0, rect.height > 0,
+               let data = scene.signatureImagePNG,
+               let image = SignatureImage.image(from: data) {
+                drawImageAspectFit(image, in: rect, into: context)
+            }
         }
 
         if drawGuides {
@@ -179,6 +185,21 @@ public nonisolated enum FramePainter {
             CTLineDraw(line, context)
         }
         context.restoreGState()
+    }
+
+    private static func drawImageAspectFit(_ image: CGImage, in rect: CGRect, into context: CGContext) {
+        guard image.width > 0, image.height > 0, rect.width > 0, rect.height > 0 else { return }
+        let aspect = CGFloat(image.width) / CGFloat(image.height)
+        let rectAspect = rect.width / rect.height
+        var fitted = rect
+        if aspect > rectAspect {
+            fitted.size.height = rect.width / aspect
+            fitted.origin.y += (rect.height - fitted.size.height) / 2
+        } else {
+            fitted.size.width = rect.height * aspect
+            fitted.origin.x += (rect.width - fitted.size.width) / 2
+        }
+        drawPhoto(image, in: fitted, into: context)
     }
 
     /// 場景座標是左上原點。CGImage 在這個座標系裡會上下顛倒，畫進矩形前先翻回來。

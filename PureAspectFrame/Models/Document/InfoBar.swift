@@ -103,6 +103,9 @@ public nonisolated enum InfoBrick: Codable, Equatable, Hashable, Sendable {
         case .fixedText(let text):
             return text
         case .signature:
+            if document.signatureImagePNG != nil {
+                return ""
+            }
             return document.signatureText.isEmpty ? "PureAspect" : document.signatureText
         case .watermark:
             return "PureAspect"

@@ -48,17 +48,21 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
     public var layers: LayerStack
     public var background: BackgroundSpec
     public var signatureText: String
+    /// 透明 PNG 簽名。有圖時畫在簽名積木上，保留 alpha。
+    public var signatureImagePNG: Data?
     public var lensOverride: LensOverride?
 
     public init(
         layers: LayerStack = LayerStack(),
         background: BackgroundSpec = .white,
         signatureText: String = "",
+        signatureImagePNG: Data? = nil,
         lensOverride: LensOverride? = nil
     ) {
         self.layers = layers
         self.background = background
         self.signatureText = signatureText
+        self.signatureImagePNG = signatureImagePNG
         self.lensOverride = lensOverride
     }
 
@@ -66,6 +70,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         case layers
         case background
         case signatureText
+        case signatureImagePNG
         case lensOverride
     }
 
@@ -74,6 +79,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         try container.encode(layers, forKey: .layers)
         try container.encode(background, forKey: .background)
         try container.encode(signatureText, forKey: .signatureText)
+        try container.encodeIfPresent(signatureImagePNG, forKey: .signatureImagePNG)
         try container.encode(lensOverride, forKey: .lensOverride)
     }
 
@@ -89,6 +95,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         layers = try container.decode(LayerStack.self, forKey: .layers)
         background = try container.decode(BackgroundSpec.self, forKey: .background)
         signatureText = try container.decode(String.self, forKey: .signatureText)
+        signatureImagePNG = try container.decodeIfPresent(Data.self, forKey: .signatureImagePNG)
         lensOverride = try container.decodeIfPresent(LensOverride.self, forKey: .lensOverride)
     }
 }

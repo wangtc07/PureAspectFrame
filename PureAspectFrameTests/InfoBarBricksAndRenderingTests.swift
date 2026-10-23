@@ -104,6 +104,61 @@ struct InfoBarBricksAndRenderingTests {
         #expect(infoFrame.renderedTexts[1].contains("50mm") || infoFrame.renderedTexts[1].contains("1/1000"))
     }
 
+    @Test func transparentSignaturePNGKeepsAlphaAndGetsAFrame() throws {
+        let side = 8
+        let ctx = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 3, y: 3, width: 2, height: 2))
+        let image = try #require(ctx.makeImage())
+        let png = try #require(SignatureImage.pngData(from: image))
+        let decoded = try #require(SignatureImage.image(from: png))
+
+        let probe = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        probe.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        probe.draw(decoded, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = probe.data!.assumingMemoryBound(to: UInt8.self)
+        var sawClear = false
+        var sawOpaque = false
+        for index in stride(from: 3, to: side * side * 4, by: 4) {
+            if bytes[index] == 0 { sawClear = true }
+            if bytes[index] > 200 { sawOpaque = true }
+        }
+        #expect(sawClear)
+        #expect(sawOpaque)
+
+        var stack = LayerStack()
+        stack.setInfo(
+            InfoBar(spacing: Percent(0), regions: [InfoRegion(alignment: .center, bricks: [.signature])]),
+            at: .photoTop
+        )
+        let doc = FrameDocument(layers: stack, signatureImagePNG: png)
+        let scene = FrameScene(document: doc, photoPixelSize: CGSize(width: 800, height: 600))
+        let frame = try #require(scene.infoFrames.first)
+        #expect(frame.signatureImageRect != nil)
+        #expect(frame.renderedTexts.first?.isEmpty == true)
+        let display = scene.display.cgRect
+        let rect = try #require(frame.signatureImageRect)
+        #expect(rect.minY >= display.minY - 0.5)
+        #expect(rect.maxY <= display.maxY + 0.5)
+    }
+
     @Test func testFramePainterRendersTextNotSolidBlackBox() {
         var stack = LayerStack()
         let bar = InfoBar(
