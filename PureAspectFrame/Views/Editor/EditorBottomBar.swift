@@ -50,11 +50,17 @@ public struct EditorBottomBar: View {
             // 選項列：比例、裁切
             HStack(spacing: 32) {
                 optionIconButton(icon: "aspectratio", label: "比例") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
                     session.beginOption()
                     currentLevel = .adjust(.photo, .photoRatio)
                 }
 
                 optionIconButton(icon: "crop", label: "裁切") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
                     session.beginOption()
                     currentLevel = .adjust(.photo, .photoCrop)
                 }

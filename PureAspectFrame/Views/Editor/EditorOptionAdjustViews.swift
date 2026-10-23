@@ -68,28 +68,31 @@ public struct EditorOptionAdjustViews: View {
             Text("圖片比例")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                ForEach(ImageRatio.allCases, id: \.self) { ratio in
-                    let selected = (ratio == current)
-                    Button {
-                        session.edit { snapshot in
-                            snapshot.document.layers.photo.imageRatio = ratio
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ImageRatio.allCases, id: \.self) { ratio in
+                        let selected = (ratio == current)
+                        Button {
+                            session.edit { snapshot in
+                                snapshot.document.layers.photo.imageRatio = ratio
+                            }
+                        } label: {
+                            Text(ratioLabel(ratio))
+                                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1)
+                                )
                         }
-                    } label: {
-                        Text(ratioLabel(ratio))
-                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1)
-                            )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 8)
             }
         }
     }

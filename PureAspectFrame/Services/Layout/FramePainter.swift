@@ -15,8 +15,12 @@ public nonisolated enum FramePainter {
         context.setAllowsAntialiasing(false)
         context.setShouldAntialias(false)
         context.interpolationQuality = .none
-        context.translateBy(x: 0, y: CGFloat(context.height))
-        context.scaleBy(x: scale, y: -scale)
+        if context.height > 0 {
+            context.translateBy(x: 0, y: CGFloat(context.height))
+            context.scaleBy(x: scale, y: -scale)
+        } else {
+            context.scaleBy(x: scale, y: scale)
+        }
 
         context.setFillColor(fill(scene.backgroundColor, alpha: 1))
         context.fill(scene.canvasSize.cgRect)

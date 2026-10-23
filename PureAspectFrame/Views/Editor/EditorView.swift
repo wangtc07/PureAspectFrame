@@ -78,8 +78,9 @@ public struct EditorView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕)
+                // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕，避開 Safe Area / Status Bar)
                 topNavigationBar
+                    .safeAreaPadding(.top)
 
                 // 2. 主畫布舞台視圖 (L10, E21: 手勢隔離，點空白收合)
                 CanvasStageView(
@@ -96,12 +97,13 @@ public struct EditorView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // 4. 底部導覽面板 (四層結構 A, B, C, D)
+                // 4. 底部導覽面板 (四層結構 A, B, C, D，避開 Home Indicator)
                 if !isBottomPanelCollapsed {
                     EditorBottomBar(
                         session: session,
                         currentLevel: $currentLevel
                     )
+                    .safeAreaPadding(.bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     // 收合把手
@@ -116,18 +118,28 @@ public struct EditorView: View {
                             .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.plain)
+                    .safeAreaPadding(.bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            if session.activeDraft == nil {
+                session.enter(.photo)
+            }
+        }
         .sheet(isPresented: $showingLayerSheet) {
             EditorLayerSheet(session: session) { ref in
-                // 點選已存在的圖層 -> 切換到該工具的選項列 C (照片回到 A)
+                if session.hasActiveToolDraft {
+                    session.commit()
+                }
                 switch ref {
                 case .photo:
+                    session.enter(.photo)
                     currentLevel = .basic
                 case .border, .info, .split:
+                    session.enter(.existing(ref))
                     currentLevel = .options(.existing(ref))
                 }
             }
