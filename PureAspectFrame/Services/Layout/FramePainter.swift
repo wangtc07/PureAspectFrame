@@ -20,8 +20,10 @@ public nonisolated enum FramePainter {
         context.setAllowsAntialiasing(false)
         context.setShouldAntialias(false)
         context.interpolationQuality = .none
-        let isFlipped = context.height > 0
-        if isFlipped {
+        // 點陣 context 原點在左下，要翻成場景的左上原點。
+        // SwiftUI Canvas 的 context 可能已經是左上原點（height 為 0，或 y 軸已朝下）。
+        let yIncreasesDown = context.ctm.d < 0
+        if context.height > 0, !yIncreasesDown {
             context.translateBy(x: 0, y: CGFloat(context.height))
             context.scaleBy(x: scale, y: -scale)
         } else {
@@ -36,14 +38,14 @@ public nonisolated enum FramePainter {
                 // 1. 照片調整時：超出的部分呈現半透明 (0.35 透明度)
                 context.saveGState()
                 context.setAlpha(0.35)
-                drawPhoto(photo, in: scene.imageRect, into: context, isFlipped: isFlipped)
+                drawPhoto(photo, in: scene.imageRect, into: context)
                 context.restoreGState()
             }
 
             // 2. 內部畫框裁切範圍內之相片主體 (100% 透明度)
             context.saveGState()
             context.clip(to: scene.display.cgRect)
-            drawPhoto(photo, in: scene.imageRect, into: context, isFlipped: isFlipped)
+            drawPhoto(photo, in: scene.imageRect, into: context)
             context.restoreGState()
 
             if dimmedOverflow {
@@ -179,17 +181,13 @@ public nonisolated enum FramePainter {
         context.restoreGState()
     }
 
-    /// 在反轉（UIKit 原點在左上）的 CGContext 中正確繪製正向圖片
-    private static func drawPhoto(_ photo: CGImage, in rect: CGRect, into context: CGContext, isFlipped: Bool) {
-        if isFlipped {
-            context.saveGState()
-            context.translateBy(x: rect.origin.x, y: rect.origin.y + rect.height)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(photo, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
-            context.restoreGState()
-        } else {
-            context.draw(photo, in: rect)
-        }
+    /// 場景座標是左上原點。CGImage 在這個座標系裡會上下顛倒，畫進矩形前先翻回來。
+    private static func drawPhoto(_ photo: CGImage, in rect: CGRect, into context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.origin.x, y: rect.origin.y + rect.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(photo, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        context.restoreGState()
     }
 }
 

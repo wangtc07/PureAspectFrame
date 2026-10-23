@@ -53,8 +53,9 @@ struct EditorFixesRegressionTests {
             sampleCtx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             let pixels = sampleCtx.data!.assumingMemoryBound(to: UInt8.self)
             
-            let topOffset = (image.height - 10) * sampleCtx.bytesPerRow + (image.width / 2) * 4
-            let bottomOffset = 10 * sampleCtx.bytesPerRow + (image.width / 2) * 4
+            // draw 之後，緩衝列 0 是畫面上方。
+            let topOffset = 10 * sampleCtx.bytesPerRow + (image.width / 2) * 4
+            let bottomOffset = (image.height - 10) * sampleCtx.bytesPerRow + (image.width / 2) * 4
             
             // Both top and bottom pixels must have full alpha and not be transparent/black
             #expect(pixels[topOffset + 3] == 255)
@@ -176,6 +177,63 @@ struct EditorFixesRegressionTests {
         #expect(renderedImage != nil)
     }
 
+    /// 直式演唱會原圖：上左紅、上右綠、下左藍、下右黃。
+    /// 導入後舞台必須保持這個方向。轉 180° 後應上下顛倒，不能變成左右鏡像。
+    @MainActor
+    @Test func uprightPhotoIsNotMirroredOnTheCanvasOrAfterHalfTurn() {
+        let photo = uprightMarker(width: 80, height: 160)
+        let scene = FrameScene(
+            document: FrameDocument(),
+            photoPixelSize: CGSize(width: photo.width, height: photo.height),
+            pixels: .longEdge(160)
+        )
+        let probe = CanvasProbe()
+        let rendered = renderOnCanvas(scene: scene, photo: photo, probe: probe)
+        let canvas = quadrantColors(rendered)
+        #expect(
+            canvas == .upright,
+            "舞台把直式照片畫反了 \(canvas) ctm.d=\(probe.d) ctm.a=\(probe.a) height=\(probe.height) clip=\(probe.clip)"
+        )
+
+        let exported = ImageRendererService.render(scene: scene, photo: photo)
+        #expect(quadrantColors(exported) == .upright, "輸出與原圖方向不一致 \(String(describing: exported.map { quadrantColors($0) }))")
+
+        let scaled = renderOnCanvas(scene: scene, photo: photo, probe: CanvasProbe(), scale: 0.5)
+        #expect(
+            quadrantColors(scaled) == .upright,
+            "縮小舞台後照片方向變了 \(quadrantColors(scaled))"
+        )
+
+        let halfTurn = photo.rotated90Clockwise()?.rotated90Clockwise()
+        let turnedScene = FrameScene(
+            document: FrameDocument(),
+            photoPixelSize: CGSize(width: halfTurn?.width ?? 0, height: halfTurn?.height ?? 0),
+            pixels: .longEdge(160)
+        )
+        let turned = renderOnCanvas(scene: turnedScene, photo: halfTurn, probe: CanvasProbe())
+        #expect(
+            quadrantColors(turned) == .halfTurn,
+            "轉 180° 後變成左右鏡像 \(quadrantColors(turned))，應為上下顛倒"
+        )
+    }
+
+    @MainActor
+    @Test func normalizedImportMatchesDisplayedOrientation() {
+        let stored = uprightMarker(width: 60, height: 120)
+        let upright = UIImage(cgImage: stored, scale: 1, orientation: .up)
+        #expect(quadrantColors(upright.normalizedCGImage()) == .upright)
+
+        let portrait = UIImage(cgImage: stored, scale: 1, orientation: .right)
+        let baked = portrait.normalizedCGImage()
+        let shown = pixelsAsDisplayed(portrait)
+        #expect(
+            quadrantColors(baked) == quadrantColors(shown),
+            "導入烘焙 \(quadrantColors(baked)) 與系統顯示 \(quadrantColors(shown)) 不一致"
+        )
+        #expect(baked?.width == stored.height)
+        #expect(baked?.height == stored.width)
+    }
+
     @MainActor
     @Test func testOrientationDecodingComparison() {
         // Create an image that has orientation = 6 (90 degrees rotated)
@@ -201,4 +259,124 @@ struct EditorFixesRegressionTests {
         #expect(normalized?.width == 200)
         #expect(normalized?.height == 100)
     }
+}
+
+private struct QuadrantColors: Equatable, CustomStringConvertible {
+    var topLeft: String
+    var topRight: String
+    var bottomLeft: String
+    var bottomRight: String
+
+    var description: String { "\(topLeft) \(topRight) / \(bottomLeft) \(bottomRight)" }
+
+    static let upright = QuadrantColors(topLeft: "R", topRight: "G", bottomLeft: "B", bottomRight: "Y")
+    /// 真正的 180°：原右下角黃跑到左上，不是左右對調。
+    static let halfTurn = QuadrantColors(topLeft: "Y", topRight: "B", bottomLeft: "G", bottomRight: "R")
+}
+
+private final class CanvasProbe: @unchecked Sendable {
+    var d: CGFloat = .nan
+    var a: CGFloat = .nan
+    var height: Int = 0
+    var clip: String = ""
+}
+
+private func uprightMarker(width: Int, height: Int) -> CGImage {
+    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    let hw = width / 2
+    let hh = height / 2
+    func fill(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ rect: CGRect) {
+        ctx.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        ctx.fill(rect)
+    }
+    fill(0, 0, 1, CGRect(x: 0, y: 0, width: hw, height: hh))
+    fill(1, 1, 0, CGRect(x: hw, y: 0, width: width - hw, height: hh))
+    fill(1, 0, 0, CGRect(x: 0, y: hh, width: hw, height: height - hh))
+    fill(0, 1, 0, CGRect(x: hw, y: hh, width: width - hw, height: height - hh))
+    return ctx.makeImage()!
+}
+
+private func record(_ cg: CGContext, into probe: CanvasProbe) {
+    probe.d = cg.ctm.d
+    probe.a = cg.ctm.a
+    probe.height = cg.height
+    let clip = cg.boundingBoxOfClipPath
+    probe.clip = "\(clip.origin.x),\(clip.origin.y) \(clip.width)x\(clip.height)"
+}
+
+@MainActor
+private func renderOnCanvas(scene: FrameScene, photo: CGImage?, probe: CanvasProbe, scale: CGFloat = 1) -> CGImage? {
+    let view = Canvas { context, _ in
+        context.withCGContext { cg in
+            record(cg, into: probe)
+            FramePainter.paint(scene: scene, photo: photo, into: cg, scale: scale, drawGuides: false)
+        }
+    }
+    .frame(
+        width: CGFloat(scene.canvasSize.width) * scale,
+        height: CGFloat(scene.canvasSize.height) * scale
+    )
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = 1
+    return renderer.cgImage
+}
+
+private func pixelsAsDisplayed(_ image: UIImage) -> CGImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+    return renderer.image { _ in
+        image.draw(in: CGRect(origin: .zero, size: image.size))
+    }.cgImage
+}
+
+private func quadrantColors(_ image: CGImage?) -> QuadrantColors {
+    guard let image else {
+        return QuadrantColors(topLeft: "nil", topRight: "nil", bottomLeft: "nil", bottomRight: "nil")
+    }
+    let width = image.width
+    let height = image.height
+    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    ctx.interpolationQuality = .none
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    func name(_ x: Int, _ y: Int) -> String {
+        let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
+        let offset = y * ctx.bytesPerRow + x * 4
+        let red = pixels[offset]
+        let green = pixels[offset + 1]
+        let blue = pixels[offset + 2]
+        if red > 200 && green < 40 && blue < 40 { return "R" }
+        if green > 200 && red < 40 && blue < 40 { return "G" }
+        if blue > 200 && red < 40 && green < 40 { return "B" }
+        if red > 200 && green > 200 && blue < 40 { return "Y" }
+        return "\(red),\(green),\(blue)"
+    }
+    let x0 = max(1, width / 4)
+    let x1 = max(1, width * 3 / 4)
+    let top = max(1, height / 4)
+    let bottom = max(1, height * 3 / 4)
+    return QuadrantColors(
+        topLeft: name(x0, top),
+        topRight: name(x1, top),
+        bottomLeft: name(x0, bottom),
+        bottomRight: name(x1, bottom)
+    )
 }
