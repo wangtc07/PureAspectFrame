@@ -9,7 +9,7 @@ public nonisolated enum LayerEditError: Error, Equatable {
     case noEmptyInfoSlot
 }
 
-public nonisolated enum LayerRef: Equatable, Sendable {
+public nonisolated enum LayerRef: Equatable, Hashable, Sendable {
     case photo
     case border(BorderRing.ID)
     case info(InfoSlot)
@@ -112,6 +112,20 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
         guard let index = index(of: id) else { return }
         borders[index].color = color
         borders[index].opacity = min(1, max(0, opacity))
+    }
+
+    public mutating func setColor(_ color: RGBColor, on id: BorderRing.ID) {
+        guard let index = index(of: id) else { return }
+        borders[index].color = color
+    }
+
+    public mutating func setOpacity(_ opacity: Double, on id: BorderRing.ID) {
+        guard let index = index(of: id) else { return }
+        borders[index].opacity = min(1, max(0, opacity))
+    }
+
+    public mutating func setRatioAspect(_ aspect: CanvasAspect, on id: BorderRing.ID) throws {
+        try setCanvasAspect(aspect, on: id)
     }
 
     public mutating func setSizing(_ sizing: BorderSizing, on id: BorderRing.ID) throws {

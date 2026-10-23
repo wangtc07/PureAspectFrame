@@ -41,6 +41,19 @@ public nonisolated enum CanvasAspect: Equatable, Hashable, Sendable {
     case polaroidMini
     case polaroidSquare
     case polaroidWide
+
+    public var displayName: String {
+        switch self {
+        case .r1x1: return "1:1"
+        case .r4x5: return "4:5"
+        case .r3x2: return "3:2"
+        case .r9x16: return "9:16"
+        case .r3x4: return "3:4"
+        case .polaroidMini: return "Mini"
+        case .polaroidSquare: return "Square"
+        case .polaroidWide: return "Wide"
+        }
+    }
 }
 
 extension CanvasAspect: Codable {
@@ -109,6 +122,11 @@ public nonisolated enum BorderSizing: Codable, Equatable, Sendable {
     case equal(Percent)
     case perSide(EdgeValues<Percent>)
     case ratio(RatioSizing)
+
+    public var isRatio: Bool {
+        if case .ratio = self { return true }
+        return false
+    }
 
     /// 等距取上邊。逐邊 (上 7、下 9、左 3、右 4) 因此得到 7。
     public func convertedToEqual() -> Percent {

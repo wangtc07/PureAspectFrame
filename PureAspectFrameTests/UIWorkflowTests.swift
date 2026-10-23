@@ -345,19 +345,9 @@ struct UIWorkflowTests {
         #expect(lightInnerColor != darkInnerColor)
     }
 
-    @Test func testRatioTabViewOrientationToggle() {
+    @Test func testCanvasRatioOrientationToggle() {
         var canvasRatio: CanvasRatio = .ig4x5
         var isLandscape = false
-        var internalRatio: InternalCropRatio = .square1x1
-        var isZeroCrop = false
-
-        let view = RatioTabView(
-            canvasRatio: Binding(get: { canvasRatio }, set: { canvasRatio = $0 }),
-            isLandscape: Binding(get: { isLandscape }, set: { isLandscape = $0 }),
-            internalRatio: Binding(get: { internalRatio }, set: { internalRatio = $0 }),
-            isZeroCrop: Binding(get: { isZeroCrop }, set: { isZeroCrop = $0 })
-        )
-        _ = view
 
         // 驗證初始為直式
         #expect(canvasRatio.displayName(isLandscape: isLandscape) == "4:5 (IG)")
