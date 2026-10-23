@@ -9,6 +9,21 @@ public struct CanvasStageView: View {
     // 手勢追蹤
     @State private var dragOffset: CGSize = .zero
     @State private var pinchScale: CGFloat = 1.0
+    @State private var dragStartCrop: CropTransform? = nil
+    @State private var pinchStartCrop: CropTransform? = nil
+
+    // 舞台整體縮放檢視 (支援雙指自畫框外縮小檢視整體)
+    @State private var stageZoomScale: CGFloat = 1.0
+    @State private var stageZoomOffset: CGSize = .zero
+    @State private var stageBaseScale: CGFloat = 1.0
+    @State private var stageBaseOffset: CGSize = .zero
+
+    private var isCropping: Bool {
+        if case .adjust(_, .photoCrop) = currentLevel {
+            return true
+        }
+        return false
+    }
 
     // MARK: - 視覺樣式規範（細灰黑內部畫框線，無陰影模糊）
     public static let innerFrameStrokeStyle = StrokeStyle(lineWidth: 1.0, dash: [4, 3])
@@ -105,16 +120,25 @@ public struct CanvasStageView: View {
                 let displayH = canvasH * scaleFactor
 
                 ZStack {
-                    // 背景點擊區域：點擊空白處收合 / 展開底部導覽面板
+                    // 背景點擊與手勢區域：支援雙指縮放整體畫框檢視、單擊收合底部、雙擊重設畫布縮放
                     Color.clear
                         .contentShape(Rectangle())
-                        .onTapGesture {
+                        .gesture(stageZoomGesture)
+                        .onTapGesture(count: 2) {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                stageZoomScale = 1.0
+                                stageZoomOffset = .zero
+                                stageBaseScale = 1.0
+                                stageBaseOffset = .zero
+                            }
+                        }
+                        .onTapGesture(count: 1) {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                 isBottomPanelCollapsed.toggle()
                             }
                         }
 
-                    // 畫布內容
+                    // 畫布內容 (支援整體縮小檢視與半透明溢出裁切指示)
                     Canvas { ctx, size in
                         ctx.withCGContext { cgContext in
                             FramePainter.paint(
@@ -122,18 +146,36 @@ public struct CanvasStageView: View {
                                 photo: photo,
                                 into: cgContext,
                                 scale: scaleFactor,
-                                drawGuides: true
+                                drawGuides: true,
+                                dimmedOverflow: isCropping
                             )
                         }
                     }
                     .frame(width: displayW, height: displayH)
                     .clipShape(Rectangle())
                     .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
-                    // 手勢只在調整層 D 生效 (E21)
-                    .simultaneousGesture(cropDragGesture(scene: scene))
+                    // 雙擊畫框內部復原裁切
+                    .onTapGesture(count: 2) {
+                        if isCropping, let id = session.selectedPhotoID {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                session.editCrop(for: id) { $0 = .identity }
+                            }
+                        } else {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                stageZoomScale = 1.0
+                                stageZoomOffset = .zero
+                                stageBaseScale = 1.0
+                                stageBaseOffset = .zero
+                            }
+                        }
+                    }
+                    // 手勢只在調整層 D 生效 (E21: 裁切平移、縮放、邊寬與間距調整)
+                    .simultaneousGesture(cropDragGesture(scene: scene, scaleFactor: scaleFactor))
                     .simultaneousGesture(cropPinchGesture(scene: scene))
                     .simultaneousGesture(borderDragGesture(scene: scene))
                     .simultaneousGesture(infoDragGesture(scene: scene))
+                    .scaleEffect(stageZoomScale)
+                    .offset(stageZoomOffset)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -147,20 +189,61 @@ public struct CanvasStageView: View {
         return entry?.cgImage
     }
 
+    // MARK: - 整體畫框縮放手勢 (自畫框外縮小檢視整體)
+    private var stageZoomGesture: some Gesture {
+        SimultaneousGesture(
+            MagnificationGesture()
+                .onChanged { val in
+                    let newScale = stageBaseScale * val
+                    stageZoomScale = max(0.4, min(3.0, newScale))
+                }
+                .onEnded { _ in
+                    stageBaseScale = stageZoomScale
+                },
+            DragGesture()
+                .onChanged { val in
+                    guard stageZoomScale > 1.05 || stageZoomScale < 0.95 else { return }
+                    stageZoomOffset = CGSize(
+                        width: stageBaseOffset.width + val.translation.width,
+                        height: stageBaseOffset.height + val.translation.height
+                    )
+                }
+                .onEnded { _ in
+                    stageBaseOffset = stageZoomOffset
+                }
+        )
+    }
+
     // MARK: - 手勢配置 (E21: 手勢只在對應的調整層 D 生效)
-    private func cropDragGesture(scene: FrameScene) -> some Gesture {
+    private func cropDragGesture(scene: FrameScene, scaleFactor: CGFloat) -> some Gesture {
         DragGesture()
             .onChanged { val in
                 guard case .adjust(_, .photoCrop) = currentLevel else { return }
                 guard let id = session.selectedPhotoID else { return }
+                if dragStartCrop == nil {
+                    dragStartCrop = session.crop(for: id)
+                }
+                guard let base = dragStartCrop else { return }
                 let current = session.crop(for: id)
+                
+                let panInPixels = CGPoint(
+                    x: val.translation.width / scaleFactor,
+                    y: val.translation.height / scaleFactor
+                )
                 let updated = invertCropTransform(
-                    currentCrop: current,
+                    currentCrop: CropTransform(scale: current.scale, offsetX: base.offsetX, offsetY: base.offsetY),
                     display: scene.display,
                     pixelAspect: Double(scene.display.width) / max(1, Double(scene.display.height)),
-                    panTranslation: CGPoint(x: val.translation.width, y: val.translation.height)
+                    panTranslation: panInPixels,
+                    pinchFactor: 1.0
                 )
-                session.editCrop(for: id) { $0 = updated }
+                session.editCrop(for: id) {
+                    $0.offsetX = updated.offsetX
+                    $0.offsetY = updated.offsetY
+                }
+            }
+            .onEnded { _ in
+                dragStartCrop = nil
             }
     }
 
@@ -169,14 +252,27 @@ public struct CanvasStageView: View {
             .onChanged { val in
                 guard case .adjust(_, .photoCrop) = currentLevel else { return }
                 guard let id = session.selectedPhotoID else { return }
+                if pinchStartCrop == nil {
+                    pinchStartCrop = session.crop(for: id)
+                }
+                guard let base = pinchStartCrop else { return }
                 let current = session.crop(for: id)
+                
                 let updated = invertCropTransform(
-                    currentCrop: current,
+                    currentCrop: CropTransform(scale: base.scale, offsetX: current.offsetX, offsetY: current.offsetY),
                     display: scene.display,
                     pixelAspect: Double(scene.display.width) / max(1, Double(scene.display.height)),
+                    panTranslation: .zero,
                     pinchFactor: val
                 )
-                session.editCrop(for: id) { $0 = updated }
+                session.editCrop(for: id) {
+                    $0.scale = updated.scale
+                    $0.offsetX = updated.offsetX
+                    $0.offsetY = updated.offsetY
+                }
+            }
+            .onEnded { _ in
+                pinchStartCrop = nil
             }
     }
 

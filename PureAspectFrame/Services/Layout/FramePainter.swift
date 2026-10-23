@@ -9,7 +9,8 @@ public nonisolated enum FramePainter {
         photo: CGImage?,
         into context: CGContext,
         scale: CGFloat = 1,
-        drawGuides: Bool = false
+        drawGuides: Bool = false,
+        dimmedOverflow: Bool = false
     ) {
         context.saveGState()
         context.setAllowsAntialiasing(false)
@@ -26,10 +27,30 @@ public nonisolated enum FramePainter {
         context.fill(scene.canvasSize.cgRect)
 
         if let photo {
+            if dimmedOverflow {
+                // 1. 照片調整時：超出的部分呈現半透明 (0.35 透明度)
+                context.saveGState()
+                context.setAlpha(0.35)
+                context.draw(photo, in: scene.imageRect)
+                context.restoreGState()
+            }
+
+            // 2. 內部畫框裁切範圍內之相片主體 (100% 透明度)
             context.saveGState()
             context.clip(to: scene.display.cgRect)
             context.draw(photo, in: scene.imageRect)
             context.restoreGState()
+
+            if dimmedOverflow {
+                // 3. 裁切指示線：內部畫框細灰黑虛線
+                context.saveGState()
+                context.setStrokeColor(CGColor(srgbRed: 0.35, green: 0.35, blue: 0.35, alpha: 0.85))
+                context.setLineWidth(1.0)
+                let dash: [CGFloat] = [4.0, 3.0]
+                context.setLineDash(phase: 0, lengths: dash)
+                context.stroke(scene.display.cgRect)
+                context.restoreGState()
+            }
         }
 
         for side in Band.allCases {

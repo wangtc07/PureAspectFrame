@@ -135,69 +135,21 @@ public struct HomeView: View {
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let item = newItem else { return }
             isImportingPhoto = true
-            importStatusText = "正在載入相片預覽..."
+            importStatusText = "正在載入相片..."
             
             Task {
-                var previewLoaded = false
-                
-                // 1. 若可獲取 PhotoKit 本機快取，嘗試直接取得即時低畫質/縮圖（通常 <10ms，無需等待 iCloud）
-                if let localId = item.itemIdentifier {
-                    let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
-                    if let asset = fetchResult.firstObject {
-                        let options = PHImageRequestOptions()
-                        options.deliveryMode = .fastFormat
-                        options.isNetworkAccessAllowed = false
-                        options.isSynchronous = false
-                        
-                        PHImageManager.default().requestImage(
-                            for: asset,
-                            targetSize: CGSize(width: 1600, height: 1600),
-                            contentMode: .aspectFit,
-                            options: options
-                        ) { uiImage, _ in
-                            guard let uiImage = uiImage, !previewLoaded else { return }
-                            if let data = uiImage.jpegData(compressionQuality: 0.8),
-                               let cg = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 1600) {
-                                Task { @MainActor in
-                                    guard !previewLoaded else { return }
-                                    previewLoaded = true
-                                    loadedCGImage = cg
-                                    if isQuickImportMode {
-                                        activeSheet = .quickImport
-                                    } else {
-                                        showingFullEditor = true
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                
-                // 2. 異步下載完整相片 Data（支援 iCloud 異步下載）
-                importStatusText = "正在下載高畫質原圖..."
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     let exif = ExifParserService.parse(imageData: data)
-                    loadedExif = exif
-                    
-                    // 若前一步未能取得快取縮圖，先以 ImageIO 硬體降採樣生成 1600px 快速圖
-                    if !previewLoaded {
-                        if let fastCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 1600) {
-                            previewLoaded = true
-                            loadedCGImage = fastCG
-                            if isQuickImportMode {
-                                activeSheet = .quickImport
-                            } else {
-                                showingFullEditor = true
-                            }
+                    if let orientedCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 4096) {
+                        loadedExif = exif
+                        loadedCGImage = orientedCG
+                        if isQuickImportMode {
+                            activeSheet = .quickImport
+                        } else {
+                            showingFullEditor = true
                         }
                     }
-                    
-                    // 3. 在背景生成無損完整解析度轉正 CGImage 並無縫升級為原圖
-                    if let fullCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: nil) {
-                        loadedCGImage = fullCG
-                    }
                 }
-                
                 isImportingPhoto = false
                 selectedPhotoItem = nil
             }
