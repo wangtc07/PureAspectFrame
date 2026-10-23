@@ -26,13 +26,11 @@ public struct CanvasStageView: View {
     // 是否正在調整圖片位置或尺寸（顯示邊界虛線）
     @State private var isAdjustingImage: Bool = false
     
-    // MARK: - 視覺樣式規範（細灰黑內部畫框線、半透明淺灰超出範圍線，無陰影模糊）
+    // MARK: - 視覺樣式規範（細灰黑內部畫框線，無陰影模糊）
     public static let innerFrameStrokeStyle = StrokeStyle(lineWidth: 1.0, dash: [4, 3])
     public static func innerFrameColor(isDarkBackground: Bool) -> Color {
         isDarkBackground ? Color(hex: "#AEAEB2").opacity(0.85) : Color(hex: "#2C2C2E").opacity(0.8)
     }
-    public static let photoOverflowStrokeStyle = StrokeStyle(lineWidth: 1.0, dash: [5, 4])
-    public static let photoOverflowColor = Color(hex: "#8E8E93").opacity(0.65)
     
     // MARK: - 切割指示線樣式常數（不能太粗，剛好 1.0pt 細線；雙層複合結構，在暗調或亮調照片上均清晰可見）
     public static let splitCutLineWidth: CGFloat = 1.0
@@ -160,28 +158,18 @@ public struct CanvasStageView: View {
                         let cornerRadius = borderSettings.cornerRadiusUnit == .percent ? (min(photoWidth, photoHeight) * borderSettings.cornerRadius / 100.0) : borderSettings.cornerRadius
                         
                         ZStack(alignment: .topLeading) {
-                            // 1. 照片手勢調整時：背景顯示實際照片（超出的部分呈現半透明淺灰色外觀，高級感）
+                            // 1. 照片手勢調整時：背景顯示實際照片（超出的部分呈現半透明淺灰色外觀，高級感，無灰色外側虛線）
                             if isAdjustingImage {
-                                ZStack {
-                                    Image(decorative: image, scale: 1.0)
-                                        .resizable()
-                                        .aspectRatio(contentMode: isZeroCrop ? .fit : .fill)
-                                        .frame(width: photoWidth, height: photoHeight)
-                                        .opacity(0.35)
-                                    
-                                    // 實際照片尺寸邊界：半透明淺灰色虛線（無陰影）
-                                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                        .strokeBorder(
-                                            Self.photoOverflowColor,
-                                            style: Self.photoOverflowStrokeStyle
-                                        )
-                                        .frame(width: photoWidth, height: photoHeight)
-                                }
-                                .scaleEffect(scale)
-                                .offset(offset)
-                                .position(x: padLeft + (photoWidth / 2.0), y: padTop + (photoHeight / 2.0))
-                                .allowsHitTesting(false)
-                                .transition(.opacity)
+                                Image(decorative: image, scale: 1.0)
+                                    .resizable()
+                                    .aspectRatio(contentMode: isZeroCrop ? .fit : .fill)
+                                    .frame(width: photoWidth, height: photoHeight)
+                                    .opacity(0.35)
+                                    .scaleEffect(scale)
+                                    .offset(offset)
+                                    .position(x: padLeft + (photoWidth / 2.0), y: padTop + (photoHeight / 2.0))
+                                    .allowsHitTesting(false)
+                                    .transition(.opacity)
                             }
                             
                             // 2. 照片主體（被內部畫框裁切之主要視野）

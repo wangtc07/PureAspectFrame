@@ -343,14 +343,6 @@ struct UIWorkflowTests {
         let lightInnerColor = CanvasStageView.innerFrameColor(isDarkBackground: false)
         let darkInnerColor = CanvasStageView.innerFrameColor(isDarkBackground: true)
         #expect(lightInnerColor != darkInnerColor)
-
-        // 驗證實際照片超出部分邊界：半透明淺灰色虛線（lineWidth: 1.0, dash: [5, 4]），無陰影模糊
-        let overflowStroke = CanvasStageView.photoOverflowStrokeStyle
-        #expect(overflowStroke.lineWidth == 1.0)
-        #expect(overflowStroke.dash == [5, 4])
-
-        let overflowColor = CanvasStageView.photoOverflowColor
-        #expect(overflowColor == Color(hex: "#8E8E93").opacity(0.65))
     }
 
     @Test func testRatioTabViewOrientationToggle() {
