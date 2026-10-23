@@ -139,8 +139,9 @@ public struct HomeView: View {
             
             Task {
                 var loadedData: Data? = nil
+                var loadedOrientationCG: CGImage? = nil
                 
-                // 1. 優先獲取 PhotoKit asset 之當前版本 (.current)，自動保留在系統相簿中旋轉與編輯之後的方向
+                // 1. 優先透過 PhotoKit 請求當前編輯版本 (.current) 之 UIImage，完美保留相簿內旋轉與編輯後之方向
                 if let localId = item.itemIdentifier {
                     let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
                     if let asset = fetchResult.firstObject {
@@ -150,6 +151,22 @@ public struct HomeView: View {
                         options.deliveryMode = .highQualityFormat
                         options.isSynchronous = false
                         
+                        // 取得已套用旋轉/編輯之 UIImage
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            PHImageManager.default().requestImage(
+                                for: asset,
+                                targetSize: PHImageManagerMaximumSize,
+                                contentMode: .default,
+                                options: options
+                            ) { uiImg, _ in
+                                if let uiImg {
+                                    loadedOrientationCG = uiImg.normalizedCGImage()
+                                }
+                                continuation.resume()
+                            }
+                        }
+                        
+                        // 同步取得當前檔案之 Data 用於 EXIF 欄位解析
                         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                             PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
                                 loadedData = data
@@ -159,21 +176,32 @@ public struct HomeView: View {
                     }
                 }
                 
-                // 2. 若無 localIdentifier 或取回失敗，退回使用 loadTransferable
+                // 2. 若未取得，透過 Transferable 請求 .image 格式（由系統自動烘焙相片旋轉與裁切）
+                if loadedOrientationCG == nil {
+                    if let picked = try? await item.loadTransferable(type: PickedPhotoAsset.self) {
+                        loadedData = picked.data
+                        if let uiImg = UIImage(data: picked.data) {
+                            loadedOrientationCG = uiImg.normalizedCGImage()
+                        }
+                    }
+                }
+                
+                // 3. 最後備用：直接讀取 Data
                 if loadedData == nil {
                     loadedData = try? await item.loadTransferable(type: Data.self)
                 }
+                if loadedOrientationCG == nil, let data = loadedData, let uiImg = UIImage(data: data) {
+                    loadedOrientationCG = uiImg.normalizedCGImage()
+                }
                 
-                if let data = loadedData {
-                    let exif = ExifParserService.parse(imageData: data)
-                    if let orientedCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 4096) {
-                        loadedExif = exif
-                        loadedCGImage = orientedCG
-                        if isQuickImportMode {
-                            activeSheet = .quickImport
-                        } else {
-                            showingFullEditor = true
-                        }
+                if let finalCG = loadedOrientationCG {
+                    let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
+                    loadedExif = exif
+                    loadedCGImage = finalCG
+                    if isQuickImportMode {
+                        activeSheet = .quickImport
+                    } else {
+                        showingFullEditor = true
                     }
                 }
                 isImportingPhoto = false

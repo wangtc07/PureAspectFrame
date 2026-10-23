@@ -75,3 +75,40 @@ public extension CGImage {
         return context.makeImage()
     }
 }
+
+#if canImport(UIKit)
+import UIKit
+import CoreTransferable
+import UniformTypeIdentifiers
+
+public extension UIImage {
+    /// 依據 UIImage 的幾何方向 (imageOrientation) 將點陣像素轉正至標準 upright 方向 (完美支援相簿內旋轉與相機拍攝方向)
+    func normalizedCGImage() -> CGImage? {
+        if imageOrientation == .up, let cg = self.cgImage {
+            return cg
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: self.size, format: format)
+        let normalized = renderer.image { _ in
+            self.draw(in: CGRect(origin: .zero, size: self.size))
+        }
+        return normalized.cgImage
+    }
+}
+
+/// 供 PhotosPickerItem 載入經系統相簿旋轉/裁切之最終相片
+public struct PickedPhotoAsset: Transferable, Sendable {
+    public let data: Data
+
+    public init(data: Data) {
+        self.data = data
+    }
+
+    public static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            PickedPhotoAsset(data: data)
+        }
+    }
+}
+#endif
