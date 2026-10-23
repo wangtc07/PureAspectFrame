@@ -53,7 +53,8 @@ public final class EditSession {
             document: displayedDocument,
             photoPixelSize: size,
             crop: crop,
-            pixels: .sns
+            pixels: .sns,
+            exif: entry?.exif
         )
     }
 
@@ -106,7 +107,8 @@ public final class EditSession {
             document: displayedDocument,
             photoPixelSize: entry.pixelSize,
             crop: crop(for: id),
-            pixels: pixels
+            pixels: pixels,
+            exif: entry.exif
         )
     }
 

@@ -48,6 +48,30 @@ public nonisolated struct InfoFrame: Equatable, Sendable {
     public var textRects: [CGRect]
     public var unrotatedSize: CGSize
     public var placedSize: CGSize
+    public var renderedTexts: [String]
+    public var textColor: RGBColor
+
+    public init(
+        slot: InfoSlot,
+        barTop: Int?,
+        barBottom: Int?,
+        textRect: CGRect,
+        textRects: [CGRect],
+        unrotatedSize: CGSize,
+        placedSize: CGSize,
+        renderedTexts: [String] = [],
+        textColor: RGBColor = .init(red: 0.5, green: 0.5, blue: 0.5)
+    ) {
+        self.slot = slot
+        self.barTop = barTop
+        self.barBottom = barBottom
+        self.textRect = textRect
+        self.textRects = textRects
+        self.unrotatedSize = unrotatedSize
+        self.placedSize = placedSize
+        self.renderedTexts = renderedTexts
+        self.textColor = textColor
+    }
 }
 
 public nonisolated enum HitTarget: Equatable, Sendable {
@@ -73,13 +97,16 @@ public nonisolated struct FrameScene: Equatable, Sendable {
     public var fileGap: Int
     public var frostRadiusPixels: Int
     public var backgroundColor: RGBColor
+    public var exif: ExifMetadata?
 
     public init(
         document: FrameDocument,
         photoPixelSize: CGSize,
         crop: CropTransform = .identity,
-        pixels: ScenePixels = .sns
+        pixels: ScenePixels = .sns,
+        exif: ExifMetadata? = nil
     ) {
+        self.exif = exif
         let pixelAspect = photoPixelSize.height > 0 ? photoPixelSize.width / photoPixelSize.height : 1
         let photoAspect = document.layers.photo.imageRatio.widthOverHeight(photoAspect: pixelAspect)
         let requested = EdgeFractions.widest(of: document.layers.borders)
@@ -128,7 +155,8 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             document: document,
             display: pixel.display,
             canvas: pixel.canvas,
-            longEdge: longEdge
+            longEdge: longEdge,
+            exif: exif
         )
         let split = splitLayout(document: document, canvas: pixel.canvas, longEdge: longEdge)
         slices = split.slices
@@ -146,9 +174,10 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         document: FrameDocument,
         photoPixelSize: CGSize,
         crop: CropTransform = .identity,
-        format: ExportFormat
+        format: ExportFormat,
+        exif: ExifMetadata? = nil
     ) {
-        let temp = FrameScene(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: .sns)
+        let temp = FrameScene(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: .sns, exif: exif)
         let pixels = format.resolution(
             unitCanvas: temp.unitCanvas,
             unitDisplay: temp.unitDisplay,
@@ -156,7 +185,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             gapPercent: Double(temp.fileGap),
             photoPixelSize: photoPixelSize
         )
-        self.init(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: pixels)
+        self.init(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: pixels, exif: exif)
     }
 
     public func hitTest(x: Int, y: Int) -> HitTarget {
@@ -588,9 +617,16 @@ private nonisolated func makeInfoFrames(
     document: FrameDocument,
     display: PixelRect,
     canvas: PixelRect,
-    longEdge: Int
+    longEdge: Int,
+    exif: ExifMetadata? = nil
 ) -> [InfoFrame] {
     let shortEdge = Double(min(canvas.width, canvas.height))
+    let bg = document.background.color
+    let bgBrightness = bg.red * 0.299 + bg.green * 0.587 + bg.blue * 0.114
+    let textColor: RGBColor = bgBrightness < 0.5
+        ? RGBColor(red: 0.95, green: 0.95, blue: 0.95)
+        : RGBColor(red: 0.35, green: 0.35, blue: 0.37)
+
     return InfoSlot.allCases.compactMap { slot in
         guard let bar = document.layers.infos[slot] else { return nil }
         let spacing = roundToInt(bar.spacing.value / 100 * Double(longEdge))
@@ -612,7 +648,16 @@ private nonisolated func makeInfoFrames(
             spanLength = Double(canvas.height)
         }
         let font = bar.fontScale * shortEdge
+        var renderedStrings: [String] = []
+        for region in bar.regions {
+            let parts = region.bricks.compactMap { brick -> String? in
+                let t = brick.resolvedText(exif: exif, document: document).trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : t
+            }
+            renderedStrings.append(parts.joined(separator: "  |  "))
+        }
         let lengths = bar.regions.map { textLength($0, signature: document.signatureText) }
+
         let natural = Double(lengths.reduce(0, +)) * 0.5 * font
         let shrink = natural > spanLength && natural > 0 ? max(0.35, spanLength / natural) : 1
         let textHeight = font * shrink
@@ -640,7 +685,9 @@ private nonisolated func makeInfoFrames(
             textRect: rects.isEmpty ? .zero : union,
             textRects: rects,
             unrotatedSize: unrotated,
-            placedSize: placed
+            placedSize: placed,
+            renderedTexts: renderedStrings,
+            textColor: textColor
         )
     }
 }
@@ -663,6 +710,26 @@ private nonisolated func textLength(_ region: InfoRegion, signature: String) -> 
             return total + signature.count
         case .watermark:
             return total + 1
+        case .logo:
+            return total + 4
+        case .camera:
+            return total + 8
+        case .lens:
+            return total + 12
+        case .focalLength:
+            return total + 5
+        case .aperture:
+            return total + 5
+        case .shutter:
+            return total + 6
+        case .iso:
+            return total + 7
+        case .parameters:
+            return total + 24
+        case .date:
+            return total + 10
+        case .spacer:
+            return total
         }
     }
 }

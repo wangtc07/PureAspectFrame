@@ -1,6 +1,10 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public nonisolated enum FramePainter {
     /// 舞台與輸出共用這一個入口。毛玻璃半徑記在場景上，這裡仍鋪實心底色。
@@ -70,22 +74,16 @@ public nonisolated enum FramePainter {
         }
 
         for frame in scene.infoFrames {
-            context.setFillColor(CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1))
-            for rect in frame.textRects where rect.width > 0 && rect.height > 0 {
-                if vertical(frame.slot) {
-                    context.saveGState()
-                    context.translateBy(x: rect.midX, y: rect.midY)
-                    context.rotate(by: -.pi / 2)
-                    context.fill(CGRect(
-                        x: -rect.height / 2,
-                        y: -rect.width / 2,
-                        width: rect.height,
-                        height: rect.width
-                    ))
-                    context.restoreGState()
-                } else {
-                    context.fill(rect)
-                }
+            for (index, rect) in frame.textRects.enumerated() where rect.width > 0 && rect.height > 0 {
+                let text = index < frame.renderedTexts.count ? frame.renderedTexts[index] : ""
+                guard !text.isEmpty else { continue }
+                drawInfoText(
+                    text: text,
+                    in: rect,
+                    slot: frame.slot,
+                    color: frame.textColor,
+                    into: context
+                )
             }
         }
 
@@ -131,6 +129,54 @@ public nonisolated enum FramePainter {
         case .photoTop, .photoBottom, .frameTop, .frameBottom:
             return false
         }
+    }
+
+    /// 繪製底欄與邊框資訊文字（正向清晰 CoreText 向量字型，不阻塞主執行緒）
+    private static func drawInfoText(
+        text: String,
+        in rect: CGRect,
+        slot: InfoSlot,
+        color: RGBColor,
+        into context: CGContext
+    ) {
+        context.saveGState()
+        let isVert = vertical(slot)
+        let fontSize = max(9.0, isVert ? rect.width * 0.8 : rect.height * 0.8)
+
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let ctFont = font as CTFont
+        #else
+        let ctFont = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, fontSize, nil)
+        #endif
+
+        let textColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1.0)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: ctFont,
+            .foregroundColor: textColor
+        ]
+        let attrString = NSAttributedString(string: text, attributes: attributes)
+        let line = CTLineCreateWithAttributedString(attrString)
+        let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+
+        if isVert {
+            context.translateBy(x: rect.midX, y: rect.midY)
+            context.rotate(by: -.pi / 2)
+            let drawX = -bounds.width / 2.0
+            let drawY = -bounds.height / 2.0
+            context.translateBy(x: drawX, y: drawY + bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            context.textPosition = .zero
+            CTLineDraw(line, context)
+        } else {
+            let drawX = rect.origin.x + max(0, (rect.width - bounds.width) / 2.0)
+            let drawY = rect.origin.y + (rect.height - bounds.height) / 2.0
+            context.translateBy(x: drawX, y: drawY + bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            context.textPosition = .zero
+            CTLineDraw(line, context)
+        }
+        context.restoreGState()
     }
 
     /// 在反轉（UIKit 原點在左上）的 CGContext 中正確繪製正向圖片

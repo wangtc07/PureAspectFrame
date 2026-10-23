@@ -58,10 +58,11 @@ public nonisolated final class ImageRendererService: Sendable {
         document: FrameDocument,
         photo: CGImage,
         crop: CropTransform = .identity,
-        format: ExportFormat = .sns
+        format: ExportFormat = .sns,
+        exif: ExifMetadata? = nil
     ) -> CGImage? {
         let photoSize = CGSize(width: photo.width, height: photo.height)
-        let scene = FrameScene(document: document, photoPixelSize: photoSize, crop: crop, format: format)
+        let scene = FrameScene(document: document, photoPixelSize: photoSize, crop: crop, format: format, exif: exif)
         return render(scene: scene, photo: photo)
     }
 
@@ -70,10 +71,11 @@ public nonisolated final class ImageRendererService: Sendable {
         document: FrameDocument,
         photo: CGImage,
         crop: CropTransform = .identity,
-        format: ExportFormat = .sns
+        format: ExportFormat = .sns,
+        exif: ExifMetadata? = nil
     ) -> [CGImage] {
         let photoSize = CGSize(width: photo.width, height: photo.height)
-        let scene = FrameScene(document: document, photoPixelSize: photoSize, crop: crop, format: format)
+        let scene = FrameScene(document: document, photoPixelSize: photoSize, crop: crop, format: format, exif: exif)
         return renderSlices(scene: scene, photo: photo)
     }
 }
