@@ -92,14 +92,14 @@ public struct EditorLayerSheet: View {
             return "邊框"
         case .info(let slot):
             switch slot {
-            case .photoTop: return "資訊 (照片上方)"
-            case .photoBottom: return "資訊 (照片下方)"
-            case .photoLeft: return "資訊 (照片左側)"
-            case .photoRight: return "資訊 (照片右側)"
-            case .frameTop: return "資訊 (外框上方)"
-            case .frameBottom: return "資訊 (外框下方)"
-            case .frameLeft: return "資訊 (外框左側)"
-            case .frameRight: return "資訊 (外框右側)"
+            case .photoTop: return "資訊 (照片內上)"
+            case .photoBottom: return "資訊 (照片內下)"
+            case .photoLeft: return "資訊 (照片內左)"
+            case .photoRight: return "資訊 (照片內右)"
+            case .frameTop: return "資訊 (邊框上)"
+            case .frameBottom: return "資訊 (邊框下)"
+            case .frameLeft: return "資訊 (邊框左)"
+            case .frameRight: return "資訊 (邊框右)"
             }
         case .split:
             let count = session.displayedDocument.layers.split?.count ?? 2

@@ -413,44 +413,37 @@ public struct EditorOptionAdjustViews: View {
 
     private var infoSlotView: some View {
         guard let slot = currentInfoSlot else { return AnyView(EmptyView()) }
+        let anchor = slot.placementAnchor
+        let edge = slot.placementEdge
         return AnyView(
-            VStack(spacing: 8) {
-                Text("位置：\(slotDisplayName(slot))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(InfoSlot.allCases, id: \.self) { s in
-                            let selected = (s == slot)
-                            Button {
-                                guard let updated = session.moveInfo(from: slot, to: s) else { return }
-                                onRetarget(updated)
-                            } label: {
-                                Text(slotDisplayName(s))
-                                    .font(.system(size: 12))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+            VStack(spacing: 10) {
+                Picker("範圍", selection: Binding(
+                    get: { anchor },
+                    set: { moveInfo(to: InfoSlot.placed($0, edge)) }
+                )) {
+                    Text("照片").tag(InfoPlacementAnchor.photo)
+                    Text("邊框").tag(InfoPlacementAnchor.frame)
                 }
+                .pickerStyle(.segmented)
+
+                Picker("邊", selection: Binding(
+                    get: { edge },
+                    set: { moveInfo(to: InfoSlot.placed(anchor, $0)) }
+                )) {
+                    Text("上").tag(InfoPlacementEdge.top)
+                    Text("下").tag(InfoPlacementEdge.bottom)
+                    Text("左").tag(InfoPlacementEdge.left)
+                    Text("右").tag(InfoPlacementEdge.right)
+                }
+                .pickerStyle(.segmented)
             }
         )
     }
 
-    private func slotDisplayName(_ slot: InfoSlot) -> String {
-        switch slot {
-        case .photoTop: return "照片上"
-        case .photoBottom: return "照片下"
-        case .photoLeft: return "照片左"
-        case .photoRight: return "照片右"
-        case .frameTop: return "外框上"
-        case .frameBottom: return "外框下"
-        case .frameLeft: return "外框左"
-        case .frameRight: return "外框右"
-        }
+    private func moveInfo(to destination: InfoSlot) {
+        guard let slot = currentInfoSlot else { return }
+        guard let updated = session.moveInfo(from: slot, to: destination) else { return }
+        onRetarget(updated)
     }
 
     private var infoSpacingView: some View {

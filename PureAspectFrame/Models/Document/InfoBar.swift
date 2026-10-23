@@ -9,6 +9,49 @@ public nonisolated enum InfoSlot: String, Codable, CaseIterable, Hashable, Senda
     case frameBottom
     case frameLeft
     case frameRight
+
+    public var placementAnchor: InfoPlacementAnchor {
+        switch self {
+        case .photoTop, .photoBottom, .photoLeft, .photoRight:
+            return .photo
+        case .frameTop, .frameBottom, .frameLeft, .frameRight:
+            return .frame
+        }
+    }
+
+    public var placementEdge: InfoPlacementEdge {
+        switch self {
+        case .photoTop, .frameTop: return .top
+        case .photoBottom, .frameBottom: return .bottom
+        case .photoLeft, .frameLeft: return .left
+        case .photoRight, .frameRight: return .right
+        }
+    }
+
+    public static func placed(_ anchor: InfoPlacementAnchor, _ edge: InfoPlacementEdge) -> InfoSlot {
+        switch (anchor, edge) {
+        case (.photo, .top): return .photoTop
+        case (.photo, .bottom): return .photoBottom
+        case (.photo, .left): return .photoLeft
+        case (.photo, .right): return .photoRight
+        case (.frame, .top): return .frameTop
+        case (.frame, .bottom): return .frameBottom
+        case (.frame, .left): return .frameLeft
+        case (.frame, .right): return .frameRight
+        }
+    }
+}
+
+public nonisolated enum InfoPlacementAnchor: String, Equatable, Hashable, Sendable {
+    case photo
+    case frame
+}
+
+public nonisolated enum InfoPlacementEdge: String, Equatable, Hashable, Sendable {
+    case top
+    case bottom
+    case left
+    case right
 }
 
 public nonisolated enum InfoAlignment: String, Codable, Equatable, Sendable {

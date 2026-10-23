@@ -623,9 +623,10 @@ private nonisolated func makeInfoFrames(
     let shortEdge = Double(min(canvas.width, canvas.height))
     let bg = document.background.color
     let bgBrightness = bg.red * 0.299 + bg.green * 0.587 + bg.blue * 0.114
-    let textColor: RGBColor = bgBrightness < 0.5
+    let frameTextColor: RGBColor = bgBrightness < 0.5
         ? RGBColor(red: 0.95, green: 0.95, blue: 0.95)
         : RGBColor(red: 0.35, green: 0.35, blue: 0.37)
+    let photoTextColor = RGBColor(red: 1, green: 1, blue: 1)
 
     return InfoSlot.allCases.compactMap { slot in
         guard let bar = document.layers.infos[slot] else { return nil }
@@ -687,7 +688,7 @@ private nonisolated func makeInfoFrames(
             unrotatedSize: unrotated,
             placedSize: placed,
             renderedTexts: renderedStrings,
-            textColor: textColor
+            textColor: slot.placementAnchor == .photo ? photoTextColor : frameTextColor
         )
     }
 }
@@ -784,17 +785,17 @@ private nonisolated func textRect(
 ) -> CGRect {
     switch slot {
     case .photoBottom:
-        return CGRect(x: start, y: Double(display.maxY + spacing), width: along, height: thickness)
+        return CGRect(x: start, y: Double(display.maxY - spacing) - thickness, width: along, height: thickness)
     case .photoTop:
-        return CGRect(x: start, y: Double(display.y - spacing) - thickness, width: along, height: thickness)
+        return CGRect(x: start, y: Double(display.y + spacing), width: along, height: thickness)
     case .frameTop:
         return CGRect(x: start, y: Double(spacing), width: along, height: thickness)
     case .frameBottom:
         return CGRect(x: start, y: Double(canvas.height - spacing) - thickness, width: along, height: thickness)
     case .photoLeft:
-        return CGRect(x: Double(display.x - spacing) - thickness, y: start, width: thickness, height: along)
+        return CGRect(x: Double(display.x + spacing), y: start, width: thickness, height: along)
     case .photoRight:
-        return CGRect(x: Double(display.maxX + spacing), y: start, width: thickness, height: along)
+        return CGRect(x: Double(display.maxX - spacing) - thickness, y: start, width: thickness, height: along)
     case .frameLeft:
         return CGRect(x: Double(spacing), y: start, width: thickness, height: along)
     case .frameRight:

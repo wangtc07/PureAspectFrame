@@ -81,13 +81,13 @@ public nonisolated func invertInfoSpacingDrag(
 
     let deltaPixels: CGFloat
     switch slot {
-    case .photoBottom, .frameBottom:
+    case .frameBottom, .photoTop:
         deltaPixels = translation.y
-    case .photoTop, .frameTop:
+    case .frameTop, .photoBottom:
         deltaPixels = -translation.y
-    case .photoRight, .frameRight:
+    case .frameRight, .photoLeft:
         deltaPixels = translation.x
-    case .photoLeft, .frameLeft:
+    case .frameLeft, .photoRight:
         deltaPixels = -translation.x
     }
 

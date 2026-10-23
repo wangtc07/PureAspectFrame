@@ -342,9 +342,11 @@ struct FrameSceneTests {
         let scene = FrameScene(document: document, photoPixelSize: landscape)
         let photoBar = try #require(scene.infoFrames.first { $0.slot == .photoBottom })
         let frameBar = try #require(scene.infoFrames.first { $0.slot == .frameBottom })
-        #expect(photoBar.barTop == scene.display.maxY)
-        #expect(photoBar.barTop == 1203)
+        let displayRect = scene.display.cgRect
+        #expect(photoBar.textRect.minY >= displayRect.minY - 0.5)
+        #expect(photoBar.textRect.maxY <= displayRect.maxY + 0.5)
         #expect(frameBar.barBottom == 1395)
+        #expect(frameBar.textRect.minY >= displayRect.maxY - 0.5)
         let x = Int(frameBar.textRect.midX)
         let y = Int(frameBar.textRect.midY)
         #expect(frameBar.textRect.contains(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)))
@@ -382,6 +384,49 @@ struct FrameSceneTests {
         let signedScene = FrameScene(document: signed, photoPixelSize: CGSize(width: 1000, height: 1000))
         let literalScene = FrameScene(document: literal, photoPixelSize: CGSize(width: 1000, height: 1000))
         #expect(signedScene.infoFrames[0].unrotatedSize == literalScene.infoFrames[0].unrotatedSize)
+    }
+
+    @Test func photoInfoStaysInsideTheFrameAndBorderInfoStaysOutside() throws {
+        #expect(InfoSlot.placed(.photo, .top) == .photoTop)
+        #expect(InfoSlot.placed(.frame, .right) == .frameRight)
+        #expect(InfoSlot.photoLeft.placementAnchor == .photo)
+        #expect(InfoSlot.frameBottom.placementEdge == .bottom)
+
+        var stack = LayerStack()
+        _ = try stack.addBorder(color: .white, sizing: .equal(Percent(12)))
+        let bar = InfoBar(
+            spacing: Percent(0),
+            regions: [InfoRegion(alignment: .center, bricks: [.fixedText("A")])]
+        )
+        for slot in InfoSlot.allCases {
+            stack.setInfo(bar, at: slot)
+        }
+        let scene = FrameScene(
+            document: FrameDocument(layers: stack),
+            photoPixelSize: CGSize(width: 1200, height: 800)
+        )
+        let display = scene.display.cgRect
+        for frame in scene.infoFrames {
+            let rect = frame.textRect
+            switch frame.slot.placementAnchor {
+            case .photo:
+                #expect(rect.minX >= display.minX - 0.5)
+                #expect(rect.maxX <= display.maxX + 0.5)
+                #expect(rect.minY >= display.minY - 0.5)
+                #expect(rect.maxY <= display.maxY + 0.5)
+            case .frame:
+                switch frame.slot.placementEdge {
+                case .top:
+                    #expect(rect.maxY <= display.minY + 0.5)
+                case .bottom:
+                    #expect(rect.minY >= display.maxY - 0.5)
+                case .left:
+                    #expect(rect.maxX <= display.minX + 0.5)
+                case .right:
+                    #expect(rect.minX >= display.maxX - 0.5)
+                }
+            }
+        }
     }
 
     @Test func customGapEntersTheFileAndTheGuideStaysOnStage() throws {
