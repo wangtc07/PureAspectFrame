@@ -175,4 +175,55 @@ struct EditorFixesRegressionTests {
         let renderedImage = renderer.cgImage
         #expect(renderedImage != nil)
     }
+
+    @Test func testPhotoOrientationUprightInFramePainter() {
+        let doc = FrameDocument()
+        let photoSize = CGSize(width: 10, height: 20)
+        let scene = FrameScene(document: doc, photoPixelSize: photoSize, crop: .identity, pixels: .longEdge(20))
+        
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let imgCtx = CGContext(
+            data: nil,
+            width: 10,
+            height: 20,
+            bitsPerComponent: 8,
+            bytesPerRow: 10 * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        // CGContext (unflipped): (0,0) is bottom.
+        // bottom half is y: 0..<10 (BLUE)
+        imgCtx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        imgCtx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        // top half is y: 10..<20 (RED)
+        imgCtx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        imgCtx.fill(CGRect(x: 0, y: 10, width: 10, height: 10))
+        let photo = imgCtx.makeImage()!
+        
+        let outW = scene.canvasSize.width
+        let outH = scene.canvasSize.height
+        let outCtx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        FramePainter.paint(scene: scene, photo: photo, into: outCtx, scale: 1.0, drawGuides: false)
+        let rendered = outCtx.makeImage()!
+        
+        let data = rendered.dataProvider!.data!
+        let ptr = CFDataGetBytePtr(data)!
+        // Pixel at (x=5, y=2) (near top of output): should be RED
+        let topOffset = (2 * outW + 5) * 4
+        #expect(ptr[topOffset] > 200) // Red
+        #expect(ptr[topOffset + 2] < 50) // Blue
+        
+        // Pixel at (x=5, y=outH - 3) (near bottom of output): should be BLUE
+        let bottomOffset = ((outH - 3) * outW + 5) * 4
+        #expect(ptr[bottomOffset] < 50) // Red
+        #expect(ptr[bottomOffset + 2] > 200) // Blue
+    }
 }

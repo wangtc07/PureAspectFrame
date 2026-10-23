@@ -16,7 +16,8 @@ public nonisolated enum FramePainter {
         context.setAllowsAntialiasing(false)
         context.setShouldAntialias(false)
         context.interpolationQuality = .none
-        if context.height > 0 {
+        let isFlipped = context.height > 0
+        if isFlipped {
             context.translateBy(x: 0, y: CGFloat(context.height))
             context.scaleBy(x: scale, y: -scale)
         } else {
@@ -31,14 +32,14 @@ public nonisolated enum FramePainter {
                 // 1. 照片調整時：超出的部分呈現半透明 (0.35 透明度)
                 context.saveGState()
                 context.setAlpha(0.35)
-                context.draw(photo, in: scene.imageRect)
+                drawPhoto(photo, in: scene.imageRect, into: context, isFlipped: isFlipped)
                 context.restoreGState()
             }
 
             // 2. 內部畫框裁切範圍內之相片主體 (100% 透明度)
             context.saveGState()
             context.clip(to: scene.display.cgRect)
-            context.draw(photo, in: scene.imageRect)
+            drawPhoto(photo, in: scene.imageRect, into: context, isFlipped: isFlipped)
             context.restoreGState()
 
             if dimmedOverflow {
@@ -129,6 +130,19 @@ public nonisolated enum FramePainter {
             return true
         case .photoTop, .photoBottom, .frameTop, .frameBottom:
             return false
+        }
+    }
+
+    /// 在反轉（UIKit 原點在左上）的 CGContext 中正確繪製正向圖片
+    private static func drawPhoto(_ photo: CGImage, in rect: CGRect, into context: CGContext, isFlipped: Bool) {
+        if isFlipped {
+            context.saveGState()
+            context.translateBy(x: rect.origin.x, y: rect.origin.y + rect.height)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(photo, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+            context.restoreGState()
+        } else {
+            context.draw(photo, in: rect)
         }
     }
 }

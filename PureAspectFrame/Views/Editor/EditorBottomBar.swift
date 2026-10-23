@@ -47,7 +47,7 @@ public struct EditorBottomBar: View {
     // MARK: - A. 基礎控制
     private var levelABasicView: some View {
         VStack(spacing: 12) {
-            // 選項列：比例、裁切
+            // 選項列：比例、裁切、旋轉
             HStack(spacing: 32) {
                 optionIconButton(icon: "aspectratio", label: "比例") {
                     if session.activeDraft == nil {
@@ -63,6 +63,13 @@ public struct EditorBottomBar: View {
                     }
                     session.beginOption()
                     currentLevel = .adjust(.photo, .photoCrop)
+                }
+
+                optionIconButton(icon: "rotate.right", label: "旋轉") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
+                    session.rotateSelectedPhoto()
                 }
             }
             .frame(height: 56)

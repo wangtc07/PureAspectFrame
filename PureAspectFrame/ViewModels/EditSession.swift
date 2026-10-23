@@ -79,6 +79,18 @@ public final class EditSession {
         }
     }
 
+    /// 順時針旋轉當前選中之照片 90 度 (交換寬高並重設單位裁切)
+    public func rotateSelectedPhoto() {
+        guard let id = selectedPhotoID,
+              let idx = entries.firstIndex(where: { $0.id == id }),
+              let currentCG = entries[idx].cgImage,
+              let rotatedCG = currentCG.rotated90Clockwise() else { return }
+        
+        entries[idx].cgImage = rotatedCG
+        entries[idx].pixelSize = CGSize(width: rotatedCG.width, height: rotatedCG.height)
+        editCrop(for: id) { $0 = .identity }
+    }
+
     public func scene(for id: PhotoEntry.ID, format: SceneFormat = .sns) -> FrameScene {
         guard let entry = entries.first(where: { $0.id == id }) else {
             return displayedScene

@@ -138,7 +138,33 @@ public struct HomeView: View {
             importStatusText = "正在載入相片..."
             
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
+                var loadedData: Data? = nil
+                
+                // 1. 優先獲取 PhotoKit asset 之當前版本 (.current)，自動保留在系統相簿中旋轉與編輯之後的方向
+                if let localId = item.itemIdentifier {
+                    let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+                    if let asset = fetchResult.firstObject {
+                        let options = PHImageRequestOptions()
+                        options.version = .current
+                        options.isNetworkAccessAllowed = true
+                        options.deliveryMode = .highQualityFormat
+                        options.isSynchronous = false
+                        
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                                loadedData = data
+                                continuation.resume()
+                            }
+                        }
+                    }
+                }
+                
+                // 2. 若無 localIdentifier 或取回失敗，退回使用 loadTransferable
+                if loadedData == nil {
+                    loadedData = try? await item.loadTransferable(type: Data.self)
+                }
+                
+                if let data = loadedData {
                     let exif = ExifParserService.parse(imageData: data)
                     if let orientedCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 4096) {
                         loadedExif = exif

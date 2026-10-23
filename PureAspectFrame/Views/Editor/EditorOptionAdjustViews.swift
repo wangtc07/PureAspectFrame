@@ -98,12 +98,20 @@ public struct EditorOptionAdjustViews: View {
     }
 
     private var photoCropView: some View {
-        HStack {
-            Text("於畫面雙指縮放或拖曳裁切")
+        HStack(spacing: 8) {
+            Text("雙指縮放或拖曳裁切")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button("重設裁切") {
+            Button {
+                session.rotateSelectedPhoto()
+            } label: {
+                Label("旋轉 90°", systemImage: "rotate.right")
+                    .font(.footnote)
+            }
+            .buttonStyle(.bordered)
+
+            Button("重設") {
                 if let photoID = session.selectedPhotoID {
                     session.editCrop(for: photoID) { crop in
                         crop = .identity

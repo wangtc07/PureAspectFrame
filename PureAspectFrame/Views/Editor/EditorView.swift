@@ -72,56 +72,61 @@ public struct EditorView: View {
     }
 
     public var body: some View {
-        ZStack {
-            // 背景色 (深色/淺色自適應)
-            Color(uiColor: .systemBackground)
-                .ignoresSafeArea()
+        GeometryReader { rootGeo in
+            let safeTop = max(rootGeo.safeAreaInsets.top, 54.0)
+            let safeBottom = max(rootGeo.safeAreaInsets.bottom, 20.0)
 
-            VStack(spacing: 0) {
-                // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕，避開 Safe Area / Status Bar)
-                topNavigationBar
-                    .safeAreaPadding(.top)
+            ZStack {
+                // 背景色 (深色/淺色自適應)
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
 
-                // 2. 主畫布舞台視圖 (L10, E21: 手勢隔離，點空白收合)
-                CanvasStageView(
-                    session: session,
-                    currentLevel: currentLevel,
-                    isBottomPanelCollapsed: $isBottomPanelCollapsed
-                )
-                .layoutPriority(1)
+                VStack(spacing: 0) {
+                    // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕，避開 Safe Area / Status Bar / 瀏海)
+                    topNavigationBar(safeTop: safeTop)
 
-                // 3. 多圖底片列 (Filmstrip: 位於底部面板上方)
-                if !isBottomPanelCollapsed {
-                    EditorFilmstripView(session: session)
-                        .padding(.bottom, 6)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                // 4. 底部導覽面板 (四層結構 A, B, C, D，避開 Home Indicator)
-                if !isBottomPanelCollapsed {
-                    EditorBottomBar(
+                    // 2. 主畫布舞台視圖 (L10, E21: 手勢隔離，點空白收合)
+                    CanvasStageView(
                         session: session,
-                        currentLevel: $currentLevel
+                        currentLevel: currentLevel,
+                        isBottomPanelCollapsed: $isBottomPanelCollapsed
                     )
-                    .safeAreaPadding(.bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else {
-                    // 收合把手
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            isBottomPanelCollapsed = false
-                        }
-                    } label: {
-                        Image(systemName: "chevron.compact.up")
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 32)
+                    .layoutPriority(1)
+
+                    // 3. 多圖底片列 (Filmstrip: 位於底部面板上方)
+                    if !isBottomPanelCollapsed {
+                        EditorFilmstripView(session: session)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .buttonStyle(.plain)
-                    .safeAreaPadding(.bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                    // 4. 底部導覽面板 (四層結構 A, B, C, D，避開 Home Indicator)
+                    if !isBottomPanelCollapsed {
+                        EditorBottomBar(
+                            session: session,
+                            currentLevel: $currentLevel
+                        )
+                        .padding(.bottom, safeBottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        // 收合把手
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                isBottomPanelCollapsed = false
+                            }
+                        } label: {
+                            Image(systemName: "chevron.compact.up")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, safeBottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
+            .ignoresSafeArea()
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
@@ -187,8 +192,8 @@ public struct EditorView: View {
         return entry?.cgImage
     }
 
-    // MARK: - 頂部導覽列 (E18, E20)
-    private var topNavigationBar: some View {
+    // MARK: - 頂部導覽列 (E18, E20, 嚴格避讓瀏海與狀態列)
+    private func topNavigationBar(safeTop: CGFloat) -> some View {
         HStack(spacing: 12) {
             // 左上漢堡選單 (預覽、導出、模板、離開)
             Menu {
@@ -260,8 +265,8 @@ public struct EditorView: View {
             .liquidGlassCircle(size: 44, ink: .primary)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.top, safeTop + 4)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 匯出與分享

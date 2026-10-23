@@ -138,22 +138,58 @@ public struct CanvasStageView: View {
                             }
                         }
 
-                    // 畫布內容 (支援整體縮小檢視與半透明溢出裁切指示)
-                    Canvas { ctx, size in
-                        ctx.withCGContext { cgContext in
-                            FramePainter.paint(
-                                scene: scene,
-                                photo: photo,
-                                into: cgContext,
-                                scale: scaleFactor,
-                                drawGuides: true,
-                                dimmedOverflow: isCropping
-                            )
+                    // 實體畫布容器 (支援整體縮小檢視與半透明溢出裁切指示)
+                    ZStack(alignment: .topLeading) {
+                        // 1. 調整裁切時：超出畫框的部分呈現 35% 半透明（向外延伸，不被裁切遮蔽，能看清超出多少）
+                        if isCropping, let photo {
+                            let imgW = scene.imageRect.width * scaleFactor
+                            let imgH = scene.imageRect.height * scaleFactor
+                            let imgX = scene.imageRect.origin.x * scaleFactor
+                            let imgY = scene.imageRect.origin.y * scaleFactor
+
+                            Image(decorative: photo, scale: 1.0)
+                                .resizable()
+                                .frame(width: imgW, height: imgH)
+                                .opacity(0.35)
+                                .position(x: imgX + imgW / 2.0, y: imgY + imgH / 2.0)
+                                .allowsHitTesting(false)
+                        }
+
+                        // 2. 畫布主體 (裁切框內的 100% 正向相片與邊框)
+                        Canvas { ctx, size in
+                            ctx.withCGContext { cgContext in
+                                FramePainter.paint(
+                                    scene: scene,
+                                    photo: photo,
+                                    into: cgContext,
+                                    scale: scaleFactor,
+                                    drawGuides: true,
+                                    dimmedOverflow: false
+                                )
+                            }
+                        }
+                        .frame(width: displayW, height: displayH)
+                        .clipShape(Rectangle())
+                        .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+
+                        // 3. 調整裁切時：畫框邊界指示虛線（醒目白色複合結構）
+                        if isCropping {
+                            let cropW = CGFloat(scene.display.width) * scaleFactor
+                            let cropH = CGFloat(scene.display.height) * scaleFactor
+                            let cropX = CGFloat(scene.display.x) * scaleFactor
+                            let cropY = CGFloat(scene.display.y) * scaleFactor
+
+                            RoundedRectangle(cornerRadius: 0)
+                                .strokeBorder(
+                                    Color.white.opacity(0.85),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                                )
+                                .frame(width: cropW, height: cropH)
+                                .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
+                                .allowsHitTesting(false)
                         }
                     }
                     .frame(width: displayW, height: displayH)
-                    .clipShape(Rectangle())
-                    .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
                     // 雙擊畫框內部復原裁切
                     .onTapGesture(count: 2) {
                         if isCropping, let id = session.selectedPhotoID {
@@ -230,10 +266,12 @@ public struct CanvasStageView: View {
                     x: val.translation.width / scaleFactor,
                     y: val.translation.height / scaleFactor
                 )
+                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: scene.display.width, height: scene.display.height)
+                let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: current.scale, offsetX: base.offsetX, offsetY: base.offsetY),
                     display: scene.display,
-                    pixelAspect: Double(scene.display.width) / max(1, Double(scene.display.height)),
+                    pixelAspect: pixelAspect,
                     panTranslation: panInPixels,
                     pinchFactor: 1.0
                 )
@@ -258,10 +296,12 @@ public struct CanvasStageView: View {
                 guard let base = pinchStartCrop else { return }
                 let current = session.crop(for: id)
                 
+                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: scene.display.width, height: scene.display.height)
+                let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: base.scale, offsetX: current.offsetX, offsetY: current.offsetY),
                     display: scene.display,
-                    pixelAspect: Double(scene.display.width) / max(1, Double(scene.display.height)),
+                    pixelAspect: pixelAspect,
                     panTranslation: .zero,
                     pinchFactor: val
                 )

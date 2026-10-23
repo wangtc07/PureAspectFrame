@@ -52,3 +52,26 @@ public final class ImageDecodingService: Sendable {
         return (orientation: orientation, pixelSize: CGSize(width: width, height: height))
     }
 }
+
+public extension CGImage {
+    /// 順時針旋轉 90 度
+    func rotated90Clockwise() -> CGImage? {
+        let newWidth = self.height
+        let newHeight = self.width
+        let colorSpace = self.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(
+            data: nil,
+            width: newWidth,
+            height: newHeight,
+            bitsPerComponent: self.bitsPerComponent,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        
+        context.translateBy(x: 0, y: CGFloat(newHeight))
+        context.rotate(by: -.pi / 2.0)
+        context.draw(self, in: CGRect(x: 0, y: 0, width: self.width, height: self.height))
+        return context.makeImage()
+    }
+}
