@@ -225,12 +225,18 @@ struct InfoBrickDragResolverTests {
         #expect(inMiddle == CGPoint(x: 88 + 36, y: 97))
     }
 
+    @Test func bottomPanelGrowsAheadOfTheCanvasAndTitlesStayHidden() {
+        #expect(EditorView.bottomPanelLayoutPriority > EditorView.canvasLayoutPriority)
+        #expect(InfoBrickBoardView.showsSectionTitles == false)
+        #expect(InfoBrickBoardView.emptyActivePrompt == "拖入或點選下方元素")
+    }
+
     @Test func infoBrickBoardStaysAShortPairOfRows() {
         #if canImport(UIKit)
         let session = EditSession()
         session.enter(.new(.info(.frameBottom)))
         let fitted = fittedSize(of: InfoBrickBoardView(session: session, slot: .frameBottom), width: 220)
-        #expect(fitted.height > 140)
+        #expect(fitted.height > 90)
         #expect(fitted.height < 280)
 
         session.edit { snapshot in
@@ -242,7 +248,7 @@ struct InfoBrickDragResolverTests {
             of: InfoBrickBoardView(session: session, slot: .frameBottom),
             width: 220
         )
-        #expect(crowded.height > 140)
+        #expect(crowded.height > 90)
         #expect(crowded.height < 280)
         #else
         #expect(Bool(true))

@@ -8,6 +8,9 @@ public struct EditorView: View {
     public static let topActionInnerSpacing: CGFloat = 12.0
     public static let topActionHorizontalPadding: CGFloat = 18.0
     public static let topBarHorizontalMargin: CGFloat = 20.0
+    /// 畫布只吃剩餘空間。底部面板優先保住自己的高度，資訊列變高時面板跟著變高。
+    public static let canvasLayoutPriority: Double = 0
+    public static let bottomPanelLayoutPriority: Double = 1
 
     @State public var session: EditSession
     @State private var currentLevel: EditorBottomLevel = .basic
@@ -91,21 +94,25 @@ public struct EditorView: View {
                         currentLevel: currentLevel,
                         isBottomPanelCollapsed: $isBottomPanelCollapsed
                     )
-                    .layoutPriority(1)
+                    .layoutPriority(Self.canvasLayoutPriority)
 
                     // 3. 多圖底片列 (Filmstrip: 位於底部面板上方)
                     if !isBottomPanelCollapsed {
                         EditorFilmstripView(session: session)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 6)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
                     // 4. 底部導覽面板 (四層結構 A, B, C, D，避開 Home Indicator)
+                    // 高度跟內容走，不讓畫布把資訊列擠出玻璃框。
                     if !isBottomPanelCollapsed {
                         EditorBottomBar(
                             session: session,
                             currentLevel: $currentLevel
                         )
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(Self.bottomPanelLayoutPriority)
                         .padding(.bottom, safeBottom)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {

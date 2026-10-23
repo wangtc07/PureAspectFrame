@@ -355,7 +355,6 @@ public struct CanvasStageView: View {
     }
 
     private func currentInfoSlot(target: ToolTarget) -> InfoSlot? {
-        if case .existing(.info(let slot)) = target { return slot }
-        return session.displayedDocument.layers.infos.keys.first
+        target.resolvedInfoSlot(in: session.displayedDocument.layers.infos.keys)
     }
 }

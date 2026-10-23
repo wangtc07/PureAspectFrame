@@ -195,7 +195,9 @@ public struct EditorBottomBar: View {
     private func levelDAdjustView(target: ToolTarget, option: ActiveOption) -> some View {
         VStack(spacing: 8) {
             // 調整內容面板
-            EditorOptionAdjustViews(session: session, target: target, option: option)
+            EditorOptionAdjustViews(session: session, target: target, option: option) { newTarget in
+                currentLevel = .adjust(newTarget, option)
+            }
                 .frame(minHeight: 72)
 
             // 最底一列：左 ✕、右 ✓

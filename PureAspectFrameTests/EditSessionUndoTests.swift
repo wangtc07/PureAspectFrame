@@ -179,4 +179,25 @@ struct EditSessionUndoTests {
         #expect(scene1.display == PixelRect(x: 54, y: 54, width: 972, height: 648))
         #expect(scene2.display == PixelRect(x: 216, y: 54, width: 648, height: 972))
     }
+
+    @Test func infoSlotCanBeMovedTwiceAndTheDraftFollows() {
+        var layers = LayerStack()
+        layers.setInfo(InfoBar(spacing: Percent(2), regions: []), at: .frameBottom)
+        let session = EditSession(document: FrameDocument(layers: layers))
+        session.enter(.existing(.info(.frameBottom)))
+
+        let stale = ToolTarget.existing(.info(.frameBottom))
+        #expect(stale.resolvedInfoSlot(in: [.frameBottom]) == .frameBottom)
+
+        session.moveInfo(from: .frameBottom, to: .photoTop)
+        #expect(session.displayedDocument.layers.infos[.photoTop] != nil)
+        #expect(session.displayedDocument.layers.infos[.frameBottom] == nil)
+        #expect(session.activeDraft?.target == .existing(.info(.photoTop)))
+        #expect(stale.resolvedInfoSlot(in: session.displayedDocument.layers.infos.keys) == .photoTop)
+
+        session.moveInfo(from: .photoTop, to: .frameLeft)
+        #expect(session.displayedDocument.layers.infos[.frameLeft] != nil)
+        #expect(session.displayedDocument.layers.infos[.photoTop] == nil)
+        #expect(session.activeDraft?.target == .existing(.info(.frameLeft)))
+    }
 }

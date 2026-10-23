@@ -151,6 +151,33 @@ public final class EditSession {
         update(&activeDraft!.snapshot)
     }
 
+    /// 把正在編的資訊列換到另一個位置，並讓草稿目標跟著新位置，才能連續改。
+    @discardableResult
+    public func moveInfo(from source: InfoSlot, to destination: InfoSlot) -> ToolTarget? {
+        guard source != destination else { return activeDraft?.target }
+        var moved = false
+        edit { snapshot in
+            guard let bar = snapshot.document.layers.infos[source] else { return }
+            if let other = snapshot.document.layers.infos[destination] {
+                snapshot.document.layers.setInfo(other, at: source)
+            } else {
+                snapshot.document.layers.removeInfo(source)
+            }
+            snapshot.document.layers.setInfo(bar, at: destination)
+            moved = true
+        }
+        guard moved else { return activeDraft?.target }
+        let updated: ToolTarget
+        switch activeDraft?.target {
+        case .new:
+            updated = .new(.info(destination))
+        case .photo, .existing, .none:
+            updated = .existing(.info(destination))
+        }
+        activeDraft?.target = updated
+        return updated
+    }
+
     public func confirmOption() {
         guard activeDraft != nil else { return }
         activeDraft!.optionCheckpoint = nil

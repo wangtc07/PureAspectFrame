@@ -6,12 +6,19 @@ public struct EditorOptionAdjustViews: View {
     @Bindable var session: EditSession
     var target: ToolTarget
     var option: ActiveOption
+    var onRetarget: (ToolTarget) -> Void
     @FocusState private var isSignatureFieldFocused: Bool
 
-    public init(session: EditSession, target: ToolTarget, option: ActiveOption) {
+    public init(
+        session: EditSession,
+        target: ToolTarget,
+        option: ActiveOption,
+        onRetarget: @escaping (ToolTarget) -> Void = { _ in }
+    ) {
         self.session = session
         self.target = target
         self.option = option
+        self.onRetarget = onRetarget
     }
 
     public var body: some View {
@@ -401,8 +408,7 @@ public struct EditorOptionAdjustViews: View {
 
     // MARK: - 資訊調整 (E22, D4, D5)
     private var currentInfoSlot: InfoSlot? {
-        if case .existing(.info(let slot)) = target { return slot }
-        return session.displayedDocument.layers.infos.keys.first
+        target.resolvedInfoSlot(in: session.displayedDocument.layers.infos.keys)
     }
 
     private var infoSlotView: some View {
@@ -417,12 +423,8 @@ public struct EditorOptionAdjustViews: View {
                         ForEach(InfoSlot.allCases, id: \.self) { s in
                             let selected = (s == slot)
                             Button {
-                                session.edit { snapshot in
-                                    if let bar = snapshot.document.layers.infos[slot] {
-                                        snapshot.document.layers.removeInfo(slot)
-                                        snapshot.document.layers.setInfo(bar, at: s)
-                                    }
-                                }
+                                guard let updated = session.moveInfo(from: slot, to: s) else { return }
+                                onRetarget(updated)
                             } label: {
                                 Text(slotDisplayName(s))
                                     .font(.system(size: 12))

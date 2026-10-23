@@ -1,25 +1,27 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 模擬區與元素庫。兩列都往左右展開；積木被拎起後跟著手指出現，放開才落位。
 struct InfoBrickBoardView: View {
     static let stripHeight: CGFloat = 48
     static let spaceName = "infoBrickBoard"
+    static let showsSectionTitles = false
+    static let emptyActivePrompt = "拖入或點選下方元素"
 
     @Bindable var session: EditSession
     let slot: InfoSlot
 
     @State private var anchors: [InfoBrickAnchor: CGRect] = [:]
-    @State private var activeScroll: CGFloat = 0
-    @State private var libraryScroll: CGFloat = 0
     @State private var drag: InfoBrickDragSession?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             sectionCard(.activeCard, targeted: activeTargeted) {
-                header("模擬區域", hint: "左右滑動瀏覽・按住拖曳排序・下拉移回")
-                strip(.active, scroll: activeScroll, identity: activeEntries.map(\.id)) {
+                strip(.active, identity: activeEntries.map(\.id)) {
                     if activeEntries.isEmpty {
-                        Text("拖入或點選下方元素")
+                        Text(Self.emptyActivePrompt)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -35,21 +37,13 @@ struct InfoBrickBoardView: View {
             }
 
             sectionCard(.libraryCard, targeted: libraryTargeted) {
-                header("元素庫", hint: "左右滑動瀏覽・點選或往上拖加入")
-                strip(.library, scroll: libraryScroll, identity: libraryBricks.map { dragKey($0) }) {
-                    if libraryBricks.isEmpty {
-                        Text("都已放入模擬區域")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(libraryBricks, id: \.self) { brick in
-                            libraryChip(brick, hidden: isLibrarySource(brick))
-                        }
+                strip(.library, identity: libraryBricks.map { dragKey($0) }) {
+                    ForEach(libraryBricks, id: \.self) { brick in
+                        libraryChip(brick, hidden: isLibrarySource(brick))
                     }
                 }
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .overlay {
             if let drag, drag.showsFloating {
                 floatingChip(drag.liftedBrick, fromLibrary: drag.hit.origin?.isLibrary == true)
@@ -60,10 +54,8 @@ struct InfoBrickBoardView: View {
                     .allowsHitTesting(false)
             }
         }
-        .contentShape(Rectangle())
-        .gesture(boardDrag)
+        .background(globalFrameReader())
         .onPreferenceChange(InfoBrickAnchorKey.self, perform: applyAnchors)
-        .task(id: drag?.sessionID) { await trackDrag() }
         .coordinateSpace(name: Self.spaceName)
         .accessibilityIdentifier("info_brick_board")
     }
@@ -121,72 +113,10 @@ struct InfoBrickBoardView: View {
         ) == .library
     }
 
-    private var boardDrag: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.spaceName))
-            .onChanged { value in
-                guard drag?.phase != .settling else { return }
-                if drag == nil {
-                    drag = makeSession(at: value.startLocation)
-                }
-                guard var drag else { return }
-                drag.finger = value.location
-                if drag.phase == .pending {
-                    let intent = InfoBrickDragResolver.pointerIntent(
-                        translation: value.translation,
-                        elapsed: Date().timeIntervalSince(drag.startTime),
-                        contentOverflows: overflows(drag.hit.strip),
-                        hit: drag.hit.pointerHit
-                    )
-                    switch intent {
-                    case .pending:
-                        break
-                    case .scroll:
-                        if let strip = drag.hit.strip, overflows(strip) {
-                            drag.phase = .scrolling(strip)
-                        } else if drag.hit.isChip {
-                            beginLift(&drag)
-                        }
-                    case .lift:
-                        if drag.hit.isChip {
-                            beginLift(&drag)
-                        }
-                    }
-                }
-                switch drag.phase {
-                case .scrolling(let strip):
-                    self.drag = drag
-                    applyScroll(drag.scrollBaseline + value.translation.width, strip: strip, animated: false)
-                case .lifting:
-                    self.drag = drag
-                    refreshLiftPreview()
-                default:
-                    self.drag = drag
-                }
-            }
-            .onEnded { value in
-                guard drag?.phase != .settling else { return }
-                guard let drag else { return }
-                let distance = pointerDistance(value.translation)
-                if distance < 8 {
-                    handleTap(drag)
-                    self.drag = nil
-                    return
-                }
-                switch drag.phase {
-                case .lifting:
-                    finishLift(at: value.location)
-                default:
-                    self.drag = nil
-                }
-            }
-    }
-
-    private func makeSession(at start: CGPoint) -> InfoBrickDragSession {
-        let hit = hitTest(start)
+    private func makeSession(at start: CGPoint, hit: InfoBrickHit) -> InfoBrickDragSession {
         let items = identify(activeBricks)
         let frames = items.compactMap { anchors[.activeChip($0.id)] }
         let frozen = frames.count == items.count ? frames : items.map { anchors[.activeChip($0.id)] ?? .zero }
-        let strip = hit.strip ?? .active
         return InfoBrickDragSession(
             sessionID: UUID(),
             phase: .pending,
@@ -202,7 +132,7 @@ struct InfoBrickBoardView: View {
             frozenFrames: frozen,
             frozenItems: items,
             slotShift: 0,
-            scrollBaseline: strip == .active ? activeScroll : libraryScroll,
+            scrollBaseline: 0,
             preview: items,
             libraryGapIndex: nil,
             settlePoint: nil,
@@ -265,7 +195,6 @@ struct InfoBrickBoardView: View {
             libraryZone: card(.libraryCard)
         )
         var landing = drag.originCenter
-        var nextLibraryScroll = libraryScroll
         switch resolution {
         case .reorder(let from, let to):
             drag.preview = InfoBrickDragResolver.moved(drag.frozenItems, from: from, to: to)
@@ -282,9 +211,7 @@ struct InfoBrickBoardView: View {
             let remaining = reordered.filter { $0.id != drag.liftedItemID }
             drag.preview = remaining
             drag.commitBricks = remaining.map(\.brick)
-            let reveal = libraryLanding(for: drag.liftedBrick, remaining: remaining.map(\.brick), itemSize: drag.liftedSize)
-            landing = reveal.point
-            nextLibraryScroll = reveal.scroll
+            landing = libraryLanding(for: drag.liftedBrick, remaining: remaining.map(\.brick), itemSize: drag.liftedSize)
         case .insertIntoActive(let brick, let index):
             drag.libraryGapIndex = index
             drag.commitInsert = (brick: brick, index: index)
@@ -302,7 +229,6 @@ struct InfoBrickBoardView: View {
         drag.settlePoint = landing
         let token = drag.sessionID
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            libraryScroll = nextLibraryScroll
             self.drag = drag
         }
         Task { @MainActor in
@@ -324,71 +250,85 @@ struct InfoBrickBoardView: View {
         self.drag = nil
     }
 
-    private func trackDrag() async {
-        guard drag?.sessionID != nil else { return }
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        if Task.isCancelled { return }
-        promoteHoldIfNeeded()
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 16_000_000)
-            if Task.isCancelled { return }
-            if !stepAutoScroll() { return }
+    private func boardPoint(fromWindow point: CGPoint) -> CGPoint {
+        let origin = anchors[.boardGlobal] ?? .zero
+        return CGPoint(x: point.x - origin.minX, y: point.y - origin.minY)
+    }
+
+    private func liftBegan(_ hit: InfoBrickHit, window: CGPoint) {
+        guard drag?.phase != .settling else { return }
+        let point = boardPoint(fromWindow: window)
+        if drag?.phase == .lifting {
+            liftMoved(window)
+            return
         }
-    }
-
-    private func promoteHoldIfNeeded() {
-        guard var drag, drag.phase == .pending, drag.hit.isChip else { return }
-        beginLift(&drag)
-        self.drag = drag
-    }
-
-    private func stepAutoScroll() -> Bool {
-        guard var drag, drag.phase == .lifting else { return false }
-        guard let viewport = anchors[.activeViewport], viewport.width > 1 else { return true }
-        let boundary = (card(.activeCard).maxY + card(.libraryCard).minY) / 2
-        guard drag.visualCenter.y < boundary + 8 else { return true }
-        let step = InfoBrickDragResolver.autoScrollStep(fingerX: drag.visualCenter.x, viewport: viewport)
-        guard step != 0 else { return true }
-        let before = activeScroll
-        let after = clampedOffset(before + step, strip: .active)
-        let applied = after - before
-        guard abs(applied) > 0.1 else { return true }
-        drag.slotShift += applied
-        self.drag = drag
-        applyScroll(after, strip: .active, animated: false)
+        var session = makeSession(at: point, hit: hit)
+        beginLift(&session)
+        drag = session
         refreshLiftPreview()
-        return true
     }
 
-    private func handleTap(_ drag: InfoBrickDragSession) {
-        switch drag.hit {
-        case .activeChip(let index, let id, _):
-            if let frame = anchors[.activeChip(id)], drag.startFinger.x >= frame.maxX - 28 {
-                removeActive(at: index)
-                impact(.light)
-            }
-        case .libraryChip(let brick):
-            insertBrick(brick, at: activeBricks.count)
+    private func liftMoved(_ window: CGPoint) {
+        guard var drag, drag.phase == .lifting else { return }
+        drag.finger = boardPoint(fromWindow: window)
+        self.drag = drag
+        refreshLiftPreview()
+    }
+
+    private func liftEnded(_ window: CGPoint) {
+        guard drag?.phase == .lifting else {
+            self.drag = nil
+            return
+        }
+        finishLift(at: boardPoint(fromWindow: window))
+    }
+
+    private func tapActive(index: Int, localX: CGFloat, width: CGFloat) {
+        guard drag?.phase != .lifting, drag?.phase != .settling else { return }
+        if localX >= width - 30 {
+            removeActive(at: index)
             impact(.light)
-        default:
-            break
         }
     }
 
-    private func hitTest(_ point: CGPoint) -> InfoBrickHit {
-        for (index, item) in identify(activeBricks).enumerated() {
-            if let frame = anchors[.activeChip(item.id)], frame.insetBy(dx: -4, dy: -8).contains(point) {
-                return .activeChip(index: index, id: item.id, brick: item.brick)
-            }
+    private func tapLibrary(_ brick: InfoBrick) {
+        guard drag?.phase != .lifting, drag?.phase != .settling else { return }
+        insertBrick(brick, at: activeBricks.count)
+        impact(.light)
+    }
+
+    private func activeIndex(of id: String) -> Int {
+        identify(activeBricks).firstIndex(where: { $0.id == id }) ?? 0
+    }
+
+    private func touchCatcher(
+        strip: InfoBrickStrip,
+        hit: InfoBrickHit,
+        onTap: @escaping (CGFloat, CGFloat) -> Void
+    ) -> some View {
+        #if canImport(UIKit)
+        BrickTouchCatcher(
+            claimsHorizontalPan: !overflows(strip),
+            onTap: onTap,
+            onLiftBegan: { self.liftBegan(hit, window: $0) },
+            onLiftMoved: { self.liftMoved($0) },
+            onLiftEnded: { self.liftEnded($0) }
+        )
+        .accessibilityHidden(true)
+        #else
+        Color.clear
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+        #endif
+    }
+
+    private func globalFrameReader() -> some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: InfoBrickAnchorKey.self,
+                value: [.boardGlobal: geo.frame(in: .global)]
+            )
         }
-        for brick in libraryBricks {
-            if let frame = anchors[.libraryChip(dragKey(brick))], frame.insetBy(dx: -4, dy: -8).contains(point) {
-                return .libraryChip(brick)
-            }
-        }
-        if card(.activeCard).contains(point) { return .activeBackground }
-        if card(.libraryCard).contains(point) { return .libraryBackground }
-        return .none
     }
 
     private func center(of hit: InfoBrickHit, fallback: CGPoint) -> CGPoint {
@@ -455,34 +395,27 @@ struct InfoBrickBoardView: View {
         for brick: InfoBrick,
         remaining: [InfoBrick],
         itemSize: CGSize
-    ) -> (point: CGPoint, scroll: CGFloat) {
+    ) -> CGPoint {
         let future = unusedBricks(active: remaining)
         let index = future.firstIndex(of: brick) ?? future.count
         let frames = libraryBricks.compactMap { anchors[.libraryChip(dragKey($0))] }
         guard let viewport = anchors[.libraryViewport], viewport.width > 1 else {
-            let point = InfoBrickDragResolver.landingCenter(
+            return InfoBrickDragResolver.landingCenter(
                 insertingAt: index,
                 existingFrames: frames,
                 itemSize: itemSize,
                 spacing: 8
             )
-            return (point, libraryScroll)
         }
-        var landing: CGPoint
         if frames.isEmpty {
-            landing = CGPoint(x: viewport.minX + 4 + itemSize.width / 2, y: viewport.midY)
-        } else {
-            landing = InfoBrickDragResolver.landingCenter(
-                insertingAt: index,
-                existingFrames: frames,
-                itemSize: itemSize,
-                spacing: 8
-            )
+            return CGPoint(x: viewport.minX + 4 + itemSize.width / 2, y: viewport.midY)
         }
-        let reveal = InfoBrickDragResolver.scrollDeltaToReveal(targetX: landing.x, viewport: viewport)
-        let next = clampedOffset(libraryScroll + reveal, strip: .library)
-        landing.x += next - libraryScroll
-        return (landing, next)
+        return InfoBrickDragResolver.landingCenter(
+            insertingAt: index,
+            existingFrames: frames,
+            itemSize: itemSize,
+            spacing: 8
+        )
     }
 
     private func activeLanding(index: Int, frames: [CGRect], itemSize: CGSize) -> CGPoint {
@@ -497,59 +430,9 @@ struct InfoBrickBoardView: View {
         )
     }
 
-    private func applyScroll(_ proposed: CGFloat, strip: InfoBrickStrip, animated: Bool) {
-        let next = clampedOffset(proposed, strip: strip)
-        let write = {
-            if strip == .active {
-                activeScroll = next
-            } else {
-                libraryScroll = next
-            }
-        }
-        if animated {
-            write()
-        } else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction, write)
-        }
-    }
-
-    private func clampedOffset(_ proposed: CGFloat, strip: InfoBrickStrip) -> CGFloat {
-        let contentWidth = contentWidth(for: strip)
-        let viewportWidth = anchors[strip.viewport]?.width ?? 0
-        guard contentWidth > 1, viewportWidth > 1 else { return min(0, proposed) }
-        return InfoBrickDragResolver.clampedScrollOffset(
-            proposed: proposed,
-            contentWidth: contentWidth,
-            viewportWidth: viewportWidth
-        )
-    }
-
     private func applyAnchors(_ newValue: [InfoBrickAnchor: CGRect]) {
         if anchors != newValue {
             anchors = newValue
-        }
-        let nextActive = clampedOffset(activeScroll, strip: .active)
-        if abs(nextActive - activeScroll) > 0.5 {
-            activeScroll = nextActive
-        }
-        let nextLibrary = clampedOffset(libraryScroll, strip: .library)
-        if abs(nextLibrary - libraryScroll) > 0.5 {
-            libraryScroll = nextLibrary
-        }
-    }
-
-    private func header(_ title: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.subheadline.bold())
-            Text(hint)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -573,33 +456,32 @@ struct InfoBrickBoardView: View {
 
     private func strip<Content: View>(
         _ strip: InfoBrickStrip,
-        scroll: CGFloat,
         identity: [String],
         @ViewBuilder content: () -> Content
     ) -> some View {
-        Color.clear
-            .frame(height: Self.stripHeight)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .leading) {
-                HStack(spacing: 8) {
-                    content()
-                }
-                .padding(.horizontal, 4)
-                .animation(.spring(response: 0.26, dampingFraction: 0.86), value: identity)
-                .fixedSize()
-                .background(anchorReader(strip.content))
-                .offset(x: scroll)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                content()
             }
-            .clipped()
-            .contentShape(Rectangle())
-            .background(anchorReader(strip.viewport))
-            .accessibilityIdentifier(strip.identifier)
+            .padding(.horizontal, 4)
+            .frame(minHeight: Self.stripHeight)
+            .animation(.spring(response: 0.26, dampingFraction: 0.86), value: identity)
+            .background(anchorReader(strip.content))
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollDisabled(drag?.showsFloating == true)
+        .frame(height: Self.stripHeight)
+        .background(anchorReader(strip.viewport))
+        .accessibilityIdentifier(strip.identifier)
     }
 
     private func activeChip(_ item: InfoBrickActiveItem, hidden: Bool) -> some View {
         chipChrome(item.brick, kind: .active)
             .opacity(hidden ? 0 : 1)
             .background(anchorReader(.activeChip(item.id)))
+            .overlay(touchCatcher(strip: .active, hit: .activeChip(index: activeIndex(of: item.id), id: item.id, brick: item.brick)) { localX, width in
+                self.tapActive(index: self.activeIndex(of: item.id), localX: localX, width: width)
+            })
             .accessibilityLabel(item.brick.title)
             .accessibilityHidden(hidden)
             .accessibilityAction(named: Text("移除")) { removeActive(id: item.id) }
@@ -611,6 +493,9 @@ struct InfoBrickBoardView: View {
         chipChrome(brick, kind: .library)
             .opacity(hidden ? 0 : 1)
             .background(anchorReader(.libraryChip(dragKey(brick))))
+            .overlay(touchCatcher(strip: .library, hit: .libraryChip(brick)) { _, _ in
+                self.tapLibrary(brick)
+            })
             .accessibilityLabel(brick.title)
             .accessibilityHint("點兩下加入模擬區域")
             .accessibilityHidden(hidden)
@@ -766,10 +651,6 @@ struct InfoBrickBoardView: View {
         guard items.indices.contains(target) else { return }
         setLinearBricks(InfoBrickDragResolver.moved(items, from: index, to: target).map(\.brick))
         selectionTick()
-    }
-
-    private func pointerDistance(_ translation: CGSize) -> CGFloat {
-        (translation.width * translation.width + translation.height * translation.height).squareRoot()
     }
 
     private func impact(_ style: ImpactStyle) {
@@ -985,6 +866,7 @@ enum InfoBrickAnchor: Hashable {
     case libraryContent
     case activeCard
     case libraryCard
+    case boardGlobal
 }
 
 struct InfoBrickAnchorKey: PreferenceKey {
@@ -1006,3 +888,141 @@ private struct AnyShape: Shape {
         pathBuilder(rect)
     }
 }
+
+#if canImport(UIKit)
+/// 直向拖曳與按住拖曳由這裡接手；橫向快速滑動交給 ScrollView。
+struct BrickTouchCatcher: UIViewRepresentable {
+    var claimsHorizontalPan: Bool
+    var onTap: (CGFloat, CGFloat) -> Void
+    var onLiftBegan: (CGPoint) -> Void
+    var onLiftMoved: (CGPoint) -> Void
+    var onLiftEnded: (CGPoint) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> BrickTouchView {
+        let view = BrickTouchView()
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ uiView: BrickTouchView, context: Context) {
+        context.coordinator.claimsHorizontalPan = claimsHorizontalPan
+        context.coordinator.onTap = onTap
+        context.coordinator.onLiftBegan = onLiftBegan
+        context.coordinator.onLiftMoved = onLiftMoved
+        context.coordinator.onLiftEnded = onLiftEnded
+        uiView.coordinator = context.coordinator
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var claimsHorizontalPan = false
+        var onTap: ((CGFloat, CGFloat) -> Void)?
+        var onLiftBegan: ((CGPoint) -> Void)?
+        var onLiftMoved: ((CGPoint) -> Void)?
+        var onLiftEnded: ((CGPoint) -> Void)?
+        weak var owner: UIGestureRecognizer?
+
+        @objc func handlePan(_ pan: UIPanGestureRecognizer) {
+            deliver(pan)
+        }
+
+        @objc func handleLongPress(_ press: UILongPressGestureRecognizer) {
+            deliver(press)
+        }
+
+        @objc func handleTap(_ tap: UITapGestureRecognizer) {
+            guard let view = tap.view, tap.state == .ended else { return }
+            let local = tap.location(in: view)
+            onTap?(local.x, view.bounds.width)
+        }
+
+        private func deliver(_ gesture: UIGestureRecognizer) {
+            let point = gesture.location(in: nil)
+            switch gesture.state {
+            case .began:
+                guard owner == nil else { return }
+                owner = gesture
+                onLiftBegan?(point)
+            case .changed:
+                guard owner === gesture else { return }
+                onLiftMoved?(point)
+            case .ended, .cancelled, .failed:
+                guard owner === gesture else { return }
+                onLiftEnded?(point)
+                owner = nil
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            if abs(velocity.y) > abs(velocity.x) * 0.85 && abs(velocity.y) > 40 {
+                return true
+            }
+            if claimsHorizontalPan && abs(velocity.x) > abs(velocity.y) && abs(velocity.x) > 40 {
+                return true
+            }
+            return false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            other.view is UIScrollView
+        }
+    }
+}
+
+final class BrickTouchView: UIView {
+    var coordinator: BrickTouchCatcher.Coordinator? {
+        didSet { bind() }
+    }
+
+    private let pan = UIPanGestureRecognizer()
+    private let longPress = UILongPressGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = true
+        pan.addTarget(self, action: #selector(forwardPan))
+        longPress.addTarget(self, action: #selector(forwardLongPress))
+        tap.addTarget(self, action: #selector(forwardTap))
+        longPress.minimumPressDuration = 0.18
+        longPress.allowableMovement = 10
+        pan.cancelsTouchesInView = false
+        tap.require(toFail: longPress)
+        addGestureRecognizer(pan)
+        addGestureRecognizer(longPress)
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func bind() {
+        pan.delegate = coordinator
+        longPress.delegate = coordinator
+    }
+
+    @objc private func forwardPan() {
+        coordinator?.handlePan(pan)
+    }
+
+    @objc private func forwardLongPress() {
+        coordinator?.handleLongPress(longPress)
+    }
+
+    @objc private func forwardTap() {
+        coordinator?.handleTap(tap)
+    }
+}
+#endif
