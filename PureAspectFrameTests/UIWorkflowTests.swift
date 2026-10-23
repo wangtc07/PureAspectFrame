@@ -138,14 +138,6 @@ struct UIWorkflowTests {
         #expect(didConfirm)
     }
 
-    @Test func testPaddingEdgeIconInitialization() {
-        for edge in PaddingEdge.allCases {
-            let icon = PaddingEdgeIcon(edge: edge, isSelected: true)
-            #expect(icon.edge == edge)
-            #expect(icon.isSelected == true)
-        }
-    }
-
     @Test func testHSBColorPickerViewComponents() {
         var h: Double = 0.5
         var s: Double = 0.8
@@ -351,29 +343,11 @@ struct UIWorkflowTests {
         let lightInnerColor = CanvasStageView.innerFrameColor(isDarkBackground: false)
         let darkInnerColor = CanvasStageView.innerFrameColor(isDarkBackground: true)
         #expect(lightInnerColor != darkInnerColor)
-
-        // 驗證實際照片超出部分邊界：半透明淺灰色虛線（lineWidth: 1.0, dash: [5, 4]），無陰影模糊
-        let overflowStroke = CanvasStageView.photoOverflowStrokeStyle
-        #expect(overflowStroke.lineWidth == 1.0)
-        #expect(overflowStroke.dash == [5, 4])
-
-        let overflowColor = CanvasStageView.photoOverflowColor
-        #expect(overflowColor == Color(hex: "#8E8E93").opacity(0.65))
     }
 
-    @Test func testRatioTabViewOrientationToggle() {
+    @Test func testCanvasRatioOrientationToggle() {
         var canvasRatio: CanvasRatio = .ig4x5
         var isLandscape = false
-        var internalRatio: InternalCropRatio = .square1x1
-        var isZeroCrop = false
-
-        let view = RatioTabView(
-            canvasRatio: Binding(get: { canvasRatio }, set: { canvasRatio = $0 }),
-            isLandscape: Binding(get: { isLandscape }, set: { isLandscape = $0 }),
-            internalRatio: Binding(get: { internalRatio }, set: { internalRatio = $0 }),
-            isZeroCrop: Binding(get: { isZeroCrop }, set: { isZeroCrop = $0 })
-        )
-        _ = view
 
         // 驗證初始為直式
         #expect(canvasRatio.displayName(isLandscape: isLandscape) == "4:5 (IG)")
@@ -441,14 +415,10 @@ struct UIWorkflowTests {
     }
 
     @Test func testSNSPreviewViewPlatformFeaturesAndGestures() {
-        // 1. 驗證各社群平台規範常數
-        #expect(SNSTargetPlatform.instagram.postCornerRadius == 0)
-        #expect(SNSTargetPlatform.threads.postCornerRadius == 12)
-        #expect(SNSTargetPlatform.xTwitter.postCornerRadius == 16)
-        #expect(SNSTargetPlatform.redBook.postCornerRadius == 8)
-        
-        #expect(SNSTargetPlatform.threads.supportsPinchToMerge == true)
-        #expect(SNSTargetPlatform.instagram.supportsPinchToMerge == false)
+        // 1. 驗證各社群平台規範常數（依據 SNSDisplaySpec 唯一真理來源）
+        #expect(SNSDisplaySpec.spec(for: .instagram).previewCornerRadius == 0)
+        #expect(SNSDisplaySpec.spec(for: .threads).previewCornerRadius == 12)
+        #expect(SNSDisplaySpec.spec(for: .x).previewCornerRadius == 12)
 
         // 2. 驗證 Threads 雙圖捏合縫合幾何計算
         #expect(SNSPreviewView.threadsGap(isMerged: false) == 6.0)
@@ -469,7 +439,7 @@ struct UIWorkflowTests {
     }
 
     @Test func testSNSPreviewDynamicAspectRatioCalculations() {
-        // 1. Instagram 滿版寬度下依實際圖片比例動態計算高度 (1.91:1 ~ 3:4 範圍)
+        // 1. Instagram 滿版寬度下依實際圖片比例動態計算高度 (1.91:1 ~ 0.8:1 範圍)
         let screenWidth: CGFloat = 400.0
         // 3:2 橫圖 (1.5) -> 400 / 1.5 = 266.67
         let igLandscapeH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 1.5)
@@ -483,6 +453,10 @@ struct UIWorkflowTests {
         let igPortraitH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 0.8)
         #expect(abs(igPortraitH - 500.0) < 0.1)
 
+        // 超出下緣 (0.7) 夾限於 0.8 -> 400 / 0.8 = 500
+        let igOverTallH = SNSPreviewView.instagramMediaHeight(containerWidth: screenWidth, imageAspectRatio: 0.7)
+        #expect(abs(igOverTallH - 500.0) < 0.1)
+
         // 2. Threads 水平滾動多圖：固定輪播高度下，每張切片寬度依圖片真實比例動態計算
         let threadsH: CGFloat = 330.0
         let threads2x3Size = SNSPreviewView.threadsCarouselItemSize(carouselHeight: threadsH, imageAspectRatio: 2.0 / 3.0)
@@ -492,26 +466,21 @@ struct UIWorkflowTests {
         let threads4x5Size = SNSPreviewView.threadsCarouselItemSize(carouselHeight: threadsH, imageAspectRatio: 0.8)
         #expect(abs(threads4x5Size.width - 264.0) < 0.1)
 
-        // 3. X (Twitter) 水平滾動多圖：固定高度下依實際比例計算寬度，且多圖間隙為 4pt、圓角為 12pt
+        // 3. X (Twitter) 水平滾動多圖：固定高度下依實際比例計算寬度，且圓角為 12pt
         let xH: CGFloat = 330.0
         let x2x3Size = SNSPreviewView.xTwitterCarouselItemSize(carouselHeight: xH, imageAspectRatio: 2.0 / 3.0)
         #expect(abs(x2x3Size.width - 220.0) < 0.1)
         #expect(abs(x2x3Size.height - 330.0) < 0.1)
-        #expect(SNSPreviewView.xTwitterCarouselGap == 4.0)
         #expect(SNSPreviewView.xTwitterMediaCornerRadius == 12.0)
 
         // 4. 驗證貼文區域中性假資料（帳號、日期符號內文）、左上角 X 關閉按鈕與各平台真實互動/分享圖示列
-        #expect(SNSPreviewView.usesLeadingCloseButton == true)
         #expect(!SNSPreviewView.placeholderUsername.isEmpty)
         #expect(SNSPreviewView.placeholderCaption.contains("2026"))
-        #expect(SNSPreviewView.actionIconNames(for: .instagram) == ["heart", "message", "arrow.2.squarepath", "paperplane", "bookmark"])
-        #expect(SNSPreviewView.actionIconNames(for: .threads) == ["heart", "message", "arrow.2.squarepath", "paperplane"])
-        #expect(SNSPreviewView.actionIconNames(for: .xTwitter) == ["bubble.left", "arrow.2.squarepath", "heart", "bookmark", "square.and.arrow.up"])
 
         // 5. 驗證從實際 SNS 官方 SVG 向量路徑繪製之圖示 (Instagram / Threads / X) 皆能產生有效非空向量路徑
         #expect(SNSPreviewView.officialActionIcons(for: .instagram) == [.igHeart, .igComment, .igRepost, .igShare, .igBookmark])
         #expect(SNSPreviewView.officialActionIcons(for: .threads) == [.igHeart, .igComment, .igRepost, .igShare])
-        #expect(SNSPreviewView.officialActionIcons(for: .xTwitter) == [.xReply, .xRetweet, .xHeart, .xBookmark, .xShare])
+        #expect(SNSPreviewView.officialActionIcons(for: .x) == [.xReply, .xRetweet, .xHeart, .xBookmark, .xShare])
 
         let targetRect = CGRect(x: 0, y: 0, width: 24, height: 24)
         for icon in SNSOfficialIcon.allCases {
@@ -523,29 +492,46 @@ struct UIWorkflowTests {
     }
 
     @Test func testHomeViewSystemPhotosStyleSelectionAndRightStackedIconButtons() {
-        // 1. 驗證首頁右上角按鈕順序為「設定 -> 選擇」兩個按鈕
-        #expect(HomeView.topTrailingButtonOrder == ["settings", "select"])
-        
-        // 2. 驗證選擇模式參考系統相簿 UI：
+        // 選擇模式參考系統相簿 UI：
         // - 右上關閉按鈕為圓形 X ("xmark")
         // - 底部左側圓形分享按鈕 ("square.and.arrow.up")、中間選取數量文字、右側圓形垃圾桶按鈕 ("trash")
         // - 照片卡片選取標記位於右下角 (.bottomTrailing)，且未選取時不顯示空白圓圈
-        #expect(HomeView.selectionUsesSystemPhotosStyle == true)
         #expect(HomeView.selectionCloseButtonIcon == "xmark")
         #expect(HomeView.selectionBottomExportIcon == "square.and.arrow.up")
         #expect(HomeView.selectionBottomDeleteIcon == "trash")
-        #expect(HomeView.selectionBadgeAlignment == .bottomTrailing)
-        #expect(HomeView.selectionShowsUnselectedCircle == false)
         
         // 3. 驗證快速導入與自訂編輯改成只有 icon，放在右邊垂直堆疊放置
-        #expect(HomeView.importButtonsShowIconOnly == true)
-        #expect(HomeView.importButtonsAreRightAlignedVerticalStack == true)
         #expect(HomeView.quickImportIconName == "bolt.fill")
         #expect(HomeView.customEditIconName == "plus")
         
         // 4. 驗證選取狀態文字格式
         #expect(HomeView.selectionStatusText(count: 0) == "選取項目")
         #expect(HomeView.selectionStatusText(count: 6) == "已選取 6 張")
+
+        let browsing = HomeView.TopControls(isSelectMode: false, hasArtworks: true, isAllSelected: false)
+        #expect(browsing.leading == .settings)
+        #expect(browsing.trailing == .enterSelection)
+
+        let emptyBrowse = HomeView.TopControls(isSelectMode: false, hasArtworks: false, isAllSelected: false)
+        #expect(emptyBrowse.leading == .settings)
+        #expect(emptyBrowse.trailing == nil)
+
+        let selecting = HomeView.TopControls(isSelectMode: true, hasArtworks: true, isAllSelected: true)
+        #expect(selecting.leading == .selectAll(isAllSelected: true))
+        #expect(selecting.trailing == .exitSelection)
+        #expect(selecting.leading.accessibilityIdentifier == "home_select_all_button")
+        #expect(selecting.trailing?.accessibilityLabel == "結束選擇")
+        #expect(selecting.trailing?.accessibilityIdentifier == "home_select_done_button")
+        #expect(browsing.leading.accessibilityIdentifier == "home_settings_button")
+        #expect(browsing.trailing?.accessibilityIdentifier == "home_select_button")
+
+        var selection = ArtworkSelectionState()
+        let ids = [UUID(), UUID()]
+        #expect(!selection.isAllSelected(of: []))
+        selection.selectedIDs = Set(ids)
+        #expect(selection.isAllSelected(of: ids))
+        selection.selectedIDs = [ids[0]]
+        #expect(!selection.isAllSelected(of: ids))
     }
 }
 

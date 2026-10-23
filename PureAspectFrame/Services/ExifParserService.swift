@@ -72,6 +72,18 @@ public final class ExifParserService: Sendable {
             metadata.iso = iso.intValue
         }
         
+        if let dateStr = exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            metadata.dateTimeOriginal = df.date(from: dateStr)
+        } else if let dateStr = tiff?[kCGImagePropertyTIFFDateTime as String] as? String {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            metadata.dateTimeOriginal = df.date(from: dateStr)
+        }
+        
         return metadata
     }
     

@@ -52,3 +52,63 @@ public final class ImageDecodingService: Sendable {
         return (orientation: orientation, pixelSize: CGSize(width: width, height: height))
     }
 }
+
+public extension CGImage {
+    /// 順時針旋轉 90 度
+    func rotated90Clockwise() -> CGImage? {
+        let newWidth = self.height
+        let newHeight = self.width
+        let colorSpace = self.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(
+            data: nil,
+            width: newWidth,
+            height: newHeight,
+            bitsPerComponent: self.bitsPerComponent,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        
+        context.translateBy(x: 0, y: CGFloat(newHeight))
+        context.rotate(by: -.pi / 2.0)
+        context.draw(self, in: CGRect(x: 0, y: 0, width: self.width, height: self.height))
+        return context.makeImage()
+    }
+}
+
+#if canImport(UIKit)
+import UIKit
+import CoreTransferable
+import UniformTypeIdentifiers
+
+public extension UIImage {
+    /// 依據 UIImage 的幾何方向 (imageOrientation) 將點陣像素轉正至標準 upright 方向 (完美支援相簿內旋轉與相機拍攝方向)
+    func normalizedCGImage() -> CGImage? {
+        if imageOrientation == .up, let cg = self.cgImage {
+            return cg
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: self.size, format: format)
+        let normalized = renderer.image { _ in
+            self.draw(in: CGRect(origin: .zero, size: self.size))
+        }
+        return normalized.cgImage
+    }
+}
+
+/// 供 PhotosPickerItem 載入經系統相簿旋轉/裁切之最終相片
+public struct PickedPhotoAsset: Transferable, Sendable {
+    public let data: Data
+
+    public init(data: Data) {
+        self.data = data
+    }
+
+    public static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            PickedPhotoAsset(data: data)
+        }
+    }
+}
+#endif

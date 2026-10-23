@@ -28,11 +28,7 @@ public struct ContentView: View {
         } else if ProcessInfo.processInfo.arguments.contains("-UITestScreen-SNSPreview-XTwitter") {
             let full = DemoImageProvider.makeDemoImage(width: 1422, height: 1067)
             let slices = DemoImageProvider.makeDemoSplitSlices(width: 1422, height: 1067, count: 2)
-            SNSPreviewView(renderedImage: full, slices: slices, initialPlatform: .xTwitter)
-        } else if ProcessInfo.processInfo.arguments.contains("-UITestScreen-SNSPreview-RedBook") {
-            let demo = DemoImageProvider.makeDemoImage(width: 1200, height: 1600) // 3:4 直圖
-            let slices = (0..<3).map { _ in demo }
-            SNSPreviewView(renderedImage: demo, slices: slices, initialPlatform: .redBook)
+            SNSPreviewView(renderedImage: full, slices: slices, initialPlatform: .x)
         } else if ProcessInfo.processInfo.arguments.contains("-UITestScreen-Settings") {
             SettingsView()
         } else if ProcessInfo.processInfo.arguments.contains("-UITestScreen-Split-ZeroGap-Dark") {

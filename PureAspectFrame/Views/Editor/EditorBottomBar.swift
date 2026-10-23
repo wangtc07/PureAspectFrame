@@ -1,0 +1,345 @@
+import SwiftUI
+
+/// 編輯器底部導覽面板 (E18, E19, E22, §16.10, §16.11)
+/// 四層結構：A 基礎控制、B 工具、C 工具選項、D 選項調整。C 與 D 同高。
+public struct EditorBottomBar: View {
+    @Bindable var session: EditSession
+    @Binding var currentLevel: EditorBottomLevel
+    @Namespace private var barNamespace
+
+    public init(session: EditSession, currentLevel: Binding<EditorBottomLevel>) {
+        self.session = session
+        self._currentLevel = currentLevel
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            switch currentLevel {
+            case .basic:
+                levelABasicView
+                    .accessibilityIdentifier("editor_level_basic")
+            case .tools:
+                levelBToolsView
+                    .accessibilityIdentifier("editor_level_tools")
+            case .options(let target):
+                levelCOptionsView(target: target)
+                    .accessibilityIdentifier("editor_level_options")
+            case .adjust(let target, let option):
+                levelDAdjustView(target: target, option: option)
+                    .accessibilityIdentifier("editor_level_adjust")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+                )
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - A. 基礎控制
+    private var levelABasicView: some View {
+        VStack(spacing: 12) {
+            // 選項列：比例、裁切、旋轉
+            HStack(spacing: 32) {
+                optionIconButton(icon: "aspectratio", label: "比例") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
+                    session.beginOption()
+                    currentLevel = .adjust(.photo, .photoRatio)
+                }
+
+                optionIconButton(icon: "crop", label: "裁切") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
+                    session.beginOption()
+                    currentLevel = .adjust(.photo, .photoCrop)
+                }
+
+                optionIconButton(icon: "rotate.right", label: "旋轉") {
+                    if session.activeDraft == nil {
+                        session.enter(.photo)
+                    }
+                    session.rotateSelectedPhoto()
+                }
+            }
+            .frame(height: 56)
+
+            // 底部控制列：✕、工具、✓
+            HStack {
+                Button {
+                    session.cancel()
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .secondary)
+                .accessibilityIdentifier("editor_level_cancel")
+
+                Spacer()
+
+                Button {
+                    // 基礎控制有未提交變更時先提交
+                    session.commit()
+                    currentLevel = .tools
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle.fill")
+                        Text("工具")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                }
+                .liquidGlassCapsule(height: 44, ink: .primary)
+                .accessibilityIdentifier("editor_open_tools")
+
+                Spacer()
+
+                Button {
+                    session.commit()
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .primary)
+                .accessibilityIdentifier("editor_level_commit")
+            }
+        }
+    }
+
+    // MARK: - B. 只有工具選項
+    private var levelBToolsView: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 36) {
+                optionIconButton(icon: "square.inset.filled", label: "邊框") {
+                    session.enter(.new(.border))
+                    currentLevel = .options(.new(.border))
+                }
+
+                optionIconButton(icon: "info.circle", label: "資訊") {
+                    session.enter(.new(.info()))
+                    currentLevel = .options(.new(.info()))
+                }
+
+                optionIconButton(icon: "rectangle.split.2x1", label: "切割") {
+                    session.enter(.new(.split))
+                    currentLevel = .options(.new(.split))
+                }
+            }
+            .frame(height: 64)
+        }
+    }
+
+    // MARK: - C. 工具選項列
+    private func levelCOptionsView(target: ToolTarget) -> some View {
+        VStack(spacing: 12) {
+            // 工具選項列 (水平滾動)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 20) {
+                    ForEach(optionsForTarget(target), id: \.self) { opt in
+                        optionIconButton(icon: iconForOption(opt), label: labelForOption(opt)) {
+                            session.beginOption()
+                            currentLevel = .adjust(target, opt)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .frame(height: 72)
+
+            // 最底一列：左 ✕、中央名稱、右 ✓
+            HStack {
+                Button {
+                    session.cancel()
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .secondary)
+                .accessibilityIdentifier("editor_level_cancel")
+
+                Spacer()
+
+                Text(titleForTarget(target))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button {
+                    session.commit()
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .primary)
+                .accessibilityIdentifier("editor_level_commit")
+            }
+        }
+        .frame(minHeight: 140)
+    }
+
+    // MARK: - D. 選項調整
+    private func levelDAdjustView(target: ToolTarget, option: ActiveOption) -> some View {
+        VStack(spacing: 8) {
+            // 調整內容面板
+            EditorOptionAdjustViews(session: session, target: target, option: option)
+                .frame(minHeight: 72)
+
+            // 最底一列：左 ✕、右 ✓
+            HStack {
+                Button {
+                    session.cancelOption()
+                    if target == .photo {
+                        currentLevel = .basic
+                    } else {
+                        currentLevel = .options(target)
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .secondary)
+
+                Spacer()
+
+                Button {
+                    session.confirmOption()
+                    if target == .photo {
+                        currentLevel = .basic
+                    } else {
+                        currentLevel = .options(target)
+                    }
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .primary)
+            }
+        }
+        .frame(minHeight: 140) // C 與 D 同高
+    }
+
+    // MARK: - 輔助函式
+    private func optionIconButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .frame(width: 40, height: 40)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                Text(label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func titleForTarget(_ target: ToolTarget) -> String {
+        switch target {
+        case .photo:
+            return "照片"
+        case .new(let kind):
+            switch kind {
+            case .border: return "邊框"
+            case .info: return "資訊"
+            case .split: return "切割"
+            }
+        case .existing(let ref):
+            switch ref {
+            case .photo: return "照片"
+            case .border: return "邊框"
+            case .info: return "資訊"
+            case .split: return "切割"
+            }
+        }
+    }
+
+    private func optionsForTarget(_ target: ToolTarget) -> [ActiveOption] {
+        switch target {
+        case .photo:
+            return [.photoRatio, .photoCrop]
+        case .new(let kind):
+            switch kind {
+            case .border:
+                return [.borderSizingType, .borderPerSideOrEqual, .borderCanvasAspect, .borderWidth, .borderColor, .borderOpacity, .borderBackground]
+            case .info:
+                return [.infoSlot, .infoSpacing, .infoRegions, .infoContent, .infoRotation, .infoLensOverride, .infoSignature]
+            case .split:
+                return [.splitCount, .splitGap]
+            }
+        case .existing(let ref):
+            switch ref {
+            case .photo:
+                return [.photoRatio, .photoCrop]
+            case .border:
+                return [.borderSizingType, .borderPerSideOrEqual, .borderCanvasAspect, .borderWidth, .borderColor, .borderOpacity, .borderBackground]
+            case .info:
+                return [.infoSlot, .infoSpacing, .infoRegions, .infoContent, .infoRotation, .infoLensOverride, .infoSignature]
+            case .split:
+                return [.splitCount, .splitGap]
+            }
+        }
+    }
+
+    private func iconForOption(_ option: ActiveOption) -> String {
+        switch option {
+        case .photoRatio: return "aspectratio"
+        case .photoCrop: return "crop"
+        case .borderSizingType: return "slider.horizontal.2"
+        case .borderPerSideOrEqual: return "square.split.diagonal.2x2"
+        case .borderCanvasAspect: return "rectangle.ratio.4.to.3"
+        case .borderWidth: return "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
+        case .borderColor: return "paintpalette"
+        case .borderOpacity: return "circle.lefthalf.filled"
+        case .borderBackground: return "sparkles"
+        case .infoSlot: return "rectangle.portrait.and.arrow.forward"
+        case .infoSpacing: return "arrow.up.and.down"
+        case .infoRegions: return "text.alignleft"
+        case .infoContent: return "square.grid.2x2"
+        case .infoRotation: return "rotate.right"
+        case .infoLensOverride: return "camera.metering.matrix"
+        case .infoSignature: return "signature"
+        case .infoWatermark: return "drop"
+        case .splitCount: return "number"
+        case .splitGap: return "pause"
+        }
+    }
+
+    private func labelForOption(_ option: ActiveOption) -> String {
+        switch option {
+        case .photoRatio: return "比例"
+        case .photoCrop: return "裁切"
+        case .borderSizingType: return "方式"
+        case .borderPerSideOrEqual: return "留白"
+        case .borderCanvasAspect: return "畫布比例"
+        case .borderWidth: return "寬度"
+        case .borderColor: return "顏色"
+        case .borderOpacity: return "透明度"
+        case .borderBackground: return "底色"
+        case .infoSlot: return "位置"
+        case .infoSpacing: return "間距"
+        case .infoRegions: return "區塊"
+        case .infoContent: return "內容"
+        case .infoRotation: return "旋轉"
+        case .infoLensOverride: return "鏡頭"
+        case .infoSignature: return "簽名"
+        case .infoWatermark: return "水印"
+        case .splitCount: return "張數"
+        case .splitGap: return "間距"
+        }
+    }
+}

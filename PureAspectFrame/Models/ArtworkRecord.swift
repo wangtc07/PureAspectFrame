@@ -23,6 +23,11 @@ public final class ArtworkRecord {
     /// 當時套用之完整設定 JSON
     public var settingsJSON: String
     
+    /// 新增 v3 文件與裁切，以及批次 ID（Optional 以利 SwiftData 輕量遷移）
+    public var documentJSON: String?
+    public var cropJSON: String?
+    public var batchID: UUID?
+    
     /// 拍攝 EXIF 資訊 JSON
     public var exifJSON: String?
     
@@ -40,6 +45,9 @@ public final class ArtworkRecord {
         thumbnailData: Data? = nil,
         exportedImageData: Data? = nil,
         settingsJSON: String = "{}",
+        documentJSON: String? = nil,
+        cropJSON: String? = nil,
+        batchID: UUID? = nil,
         exifJSON: String? = nil,
         diskSizeBytes: Int64 = 0,
         createdAt: Date = Date()
@@ -52,6 +60,9 @@ public final class ArtworkRecord {
         self.thumbnailData = thumbnailData
         self.exportedImageData = exportedImageData
         self.settingsJSON = settingsJSON
+        self.documentJSON = documentJSON
+        self.cropJSON = cropJSON
+        self.batchID = batchID
         self.exifJSON = exifJSON
         self.diskSizeBytes = diskSizeBytes
         self.createdAt = createdAt
@@ -59,5 +70,38 @@ public final class ArtworkRecord {
     
     public var storagePolicy: StoragePolicy {
         StoragePolicy(rawValue: storagePolicyRaw) ?? .settingsOnly
+    }
+
+    public var document: FrameDocument {
+        if let json = documentJSON, let data = json.data(using: .utf8),
+           let doc = try? JSONDecoder().decode(FrameDocument.self, from: data) {
+            return doc
+        }
+        if let data = settingsJSON.data(using: .utf8),
+           let migrated = try? LegacyV1.migrate(data) {
+            return migrated.document
+        }
+        return FrameDocument()
+    }
+
+    public var crops: [UUID: CropTransform] {
+        if let json = cropJSON, let data = json.data(using: .utf8),
+           let map = try? JSONDecoder().decode([UUID: CropTransform].self, from: data) {
+            return map
+        }
+        if let data = settingsJSON.data(using: .utf8),
+           let migrated = try? LegacyV1.migrate(data) {
+            return [id: migrated.crop]
+        }
+        return [id: .identity]
+    }
+
+    public func setSnapshot(document: FrameDocument, crops: [UUID: CropTransform]) {
+        if let data = try? JSONEncoder().encode(document) {
+            self.documentJSON = String(decoding: data, as: UTF8.self)
+        }
+        if let data = try? JSONEncoder().encode(crops) {
+            self.cropJSON = String(decoding: data, as: UTF8.self)
+        }
     }
 }

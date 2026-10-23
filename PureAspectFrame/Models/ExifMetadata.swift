@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// 相機品牌列舉（對應官方公開向量圖與品牌偵測）
-public enum CameraBrand: String, CaseIterable, Identifiable, Codable, Sendable {
+public nonisolated enum CameraBrand: String, CaseIterable, Identifiable, Codable, Sendable {
     case sony = "Sony"
     case canon = "Canon"
     case nikon = "Nikon"
@@ -37,7 +37,7 @@ public enum CameraBrand: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// 解析並儲存照片之 EXIF / TIFF / MakerNote 拍攝資訊
-public struct ExifMetadata: Codable, Equatable, Sendable {
+public nonisolated struct ExifMetadata: Codable, Equatable, Sendable {
     public var make: String?
     public var model: String?
     public var lensModel: String?

@@ -1,0 +1,269 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftData
+
+@MainActor
+@Observable
+public final class EditSession {
+    public let batchID: UUID
+    public private(set) var entries: [PhotoEntry]
+    public var selectedPhotoID: PhotoEntry.ID?
+    public private(set) var committed: EditSnapshot
+    public private(set) var activeDraft: ToolDraft?
+    public private(set) var undoStack: [EditSnapshot] = []
+    public private(set) var redoStack: [EditSnapshot] = []
+
+    public init(
+        entries: [PhotoEntry] = [],
+        document: FrameDocument = FrameDocument(),
+        batchID: UUID = UUID()
+    ) {
+        self.batchID = batchID
+        self.entries = entries
+        self.selectedPhotoID = entries.first?.id
+        var initialCrops: [PhotoEntry.ID: CropTransform] = [:]
+        for entry in entries {
+            initialCrops[entry.id] = .identity
+        }
+        self.committed = EditSnapshot(document: document, crops: initialCrops)
+    }
+
+    public var hasActiveToolDraft: Bool {
+        activeDraft != nil
+    }
+
+    public var canUndo: Bool {
+        !hasActiveToolDraft && !undoStack.isEmpty
+    }
+
+    public var canRedo: Bool {
+        !hasActiveToolDraft && !redoStack.isEmpty
+    }
+
+    public var displayedDocument: FrameDocument {
+        activeDraft?.snapshot.document ?? committed.document
+    }
+
+    public var displayedScene: FrameScene {
+        let entry = entries.first(where: { $0.id == selectedPhotoID }) ?? entries.first
+        let size = entry?.pixelSize ?? CGSize(width: 1920, height: 1080)
+        let crop = entry.map { crop(for: $0.id) } ?? .identity
+        return FrameScene(
+            document: displayedDocument,
+            photoPixelSize: size,
+            crop: crop,
+            pixels: .sns,
+            exif: entry?.exif
+        )
+    }
+
+    public func crop(for id: PhotoEntry.ID) -> CropTransform {
+        activeDraft?.snapshot.crops[id] ?? committed.crops[id] ?? .identity
+    }
+
+    public func editCrop(for id: PhotoEntry.ID, _ update: (inout CropTransform) -> Void) {
+        if activeDraft != nil {
+            var c = crop(for: id)
+            update(&c)
+            activeDraft!.snapshot.crops[id] = c
+        } else {
+            var c = crop(for: id)
+            update(&c)
+            committed.crops[id] = c
+        }
+    }
+
+    public func receive(exif: ExifMetadata, for id: PhotoEntry.ID) {
+        if let idx = entries.firstIndex(where: { $0.id == id }) {
+            entries[idx].exif = exif
+        }
+    }
+
+    /// 順時針旋轉當前選中之照片 90 度 (交換寬高並重設單位裁切)
+    public func rotateSelectedPhoto() {
+        guard let id = selectedPhotoID,
+              let idx = entries.firstIndex(where: { $0.id == id }),
+              let currentCG = entries[idx].cgImage,
+              let rotatedCG = currentCG.rotated90Clockwise() else { return }
+        
+        entries[idx].cgImage = rotatedCG
+        entries[idx].pixelSize = CGSize(width: rotatedCG.width, height: rotatedCG.height)
+        editCrop(for: id) { $0 = .identity }
+    }
+
+    public func scene(for id: PhotoEntry.ID, format: SceneFormat = .sns) -> FrameScene {
+        guard let entry = entries.first(where: { $0.id == id }) else {
+            return displayedScene
+        }
+        let pixels: ScenePixels
+        switch format {
+        case .original:
+            pixels = .longEdge(Int(max(entry.pixelSize.width, entry.pixelSize.height)))
+        case .sns:
+            pixels = .sns
+        }
+        return FrameScene(
+            document: displayedDocument,
+            photoPixelSize: entry.pixelSize,
+            crop: crop(for: id),
+            pixels: pixels,
+            exif: entry.exif
+        )
+    }
+
+    public func enter(_ target: ToolTarget) {
+        var draftSnapshot = committed
+        switch target {
+        case .new(let kind):
+            switch kind {
+            case .border:
+                _ = try? draftSnapshot.document.layers.addBorder(
+                    color: .white,
+                    sizing: .equal(Percent(5))
+                )
+            case .info(let slot):
+                let targetSlot = slot ?? InfoSlot.allCases.first(where: { draftSnapshot.document.layers.infos[$0] == nil }) ?? .frameBottom
+                draftSnapshot.document.layers.setInfo(
+                    InfoBar(spacing: Percent(0), regions: []),
+                    at: targetSlot
+                )
+            case .split:
+                draftSnapshot.document.layers.setSplit(
+                    SplitLayer(count: 2, gap: .custom(Percent(1)))
+                )
+            }
+        case .existing:
+            break
+        case .photo:
+            break
+        }
+        activeDraft = ToolDraft(target: target, snapshot: draftSnapshot)
+    }
+
+    public func beginOption() {
+        guard activeDraft != nil else { return }
+        activeDraft!.optionCheckpoint = activeDraft!.snapshot
+    }
+
+    public func edit(_ update: (inout EditSnapshot) -> Void) {
+        guard activeDraft != nil else { return }
+        update(&activeDraft!.snapshot)
+    }
+
+    public func confirmOption() {
+        guard activeDraft != nil else { return }
+        activeDraft!.optionCheckpoint = nil
+    }
+
+    public func cancelOption() {
+        guard let checkpoint = activeDraft?.optionCheckpoint else { return }
+        activeDraft!.snapshot = checkpoint
+        activeDraft!.optionCheckpoint = nil
+    }
+
+    public func commit() {
+        guard let draft = activeDraft else { return }
+        if draft.snapshot != committed {
+            undoStack.append(committed)
+            committed = draft.snapshot
+            redoStack.removeAll()
+        }
+        activeDraft = nil
+    }
+
+    public func cancel() {
+        activeDraft = nil
+    }
+
+    public func undo() {
+        guard canUndo, let previous = undoStack.popLast() else { return }
+        redoStack.append(committed)
+        committed = previous
+    }
+
+    public func redo() {
+        guard canRedo, let next = redoStack.popLast() else { return }
+        undoStack.append(committed)
+        committed = next
+    }
+
+    public func leave() {
+        activeDraft = nil
+    }
+
+    /// 批次匯出所有照片，全部成功才在同一個交易中 upsert 寫入 SwiftData
+    @discardableResult
+    public func export(
+        _ format: ExportFormat = .sns,
+        recordingIn context: ModelContext,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
+    ) async throws -> [URL] {
+        guard !entries.isEmpty else { return [] }
+
+        // 1. 全部相片預先渲染並寫入暫存檔，任何一張失敗立即拋出，不寫入 SwiftData
+        var renderedFileURLs: [URL] = []
+        var renderedSnapshots: [(entry: PhotoEntry, fileURLs: [URL])] = []
+
+        for entry in entries {
+            let scene = FrameScene(
+                document: displayedDocument,
+                photoPixelSize: entry.pixelSize,
+                crop: crop(for: entry.id),
+                format: format
+            )
+            let slices: [CGImage]
+            if let customHandler = renderSliceHandler {
+                slices = try await customHandler(scene, entry.cgImage)
+            } else {
+                slices = try await ExportRenderer.render(
+                    scene: scene,
+                    assets: [entry.cgImage],
+                    format: format
+                )
+            }
+            guard !slices.isEmpty else {
+                throw ExportError.imageGenerationFailed
+            }
+
+            var entryURLs: [URL] = []
+            for slice in slices {
+                let url = try ExportShareService.writeShareJPEG(image: slice, exif: entry.exif)
+                entryURLs.append(url)
+            }
+            renderedFileURLs.append(contentsOf: entryURLs)
+            renderedSnapshots.append((entry: entry, fileURLs: entryURLs))
+        }
+
+        // 2. 全部成功，在同一個交易中執行 upsert
+        for item in renderedSnapshots {
+            let entryID = item.entry.id
+            let descriptor = FetchDescriptor<ArtworkRecord>(
+                predicate: #Predicate<ArtworkRecord> { $0.id == entryID }
+            )
+            let existing = try context.fetch(descriptor).first
+            let record: ArtworkRecord
+            if let found = existing {
+                record = found
+            } else {
+                record = ArtworkRecord(
+                    id: entryID,
+                    title: "Untitled",
+                    storagePolicy: .settingsOnly,
+                    assetLocalIdentifier: item.entry.assetLocalIdentifier,
+                    batchID: batchID
+                )
+                context.insert(record)
+            }
+
+            record.batchID = batchID
+            record.setSnapshot(
+                document: displayedDocument,
+                crops: [entryID: crop(for: entryID)]
+            )
+        }
+
+        try context.save()
+        return renderedFileURLs
+    }
+}

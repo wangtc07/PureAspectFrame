@@ -6,15 +6,9 @@ import Photos
 /// 主頁視圖（遵循 ChekiLens 與 iOS 26 原生 Liquid Glass 設計語言）
 public struct HomeView: View {
     /// UI 設計規範常數（對齊 iOS 系統相簿選擇介面與右側垂直堆疊圖示按鈕）
-    public static let topTrailingButtonOrder: [String] = ["settings", "select"]
-    public static let selectionUsesSystemPhotosStyle: Bool = true
     public static let selectionCloseButtonIcon: String = "xmark"
     public static let selectionBottomExportIcon: String = "square.and.arrow.up"
     public static let selectionBottomDeleteIcon: String = "trash"
-    public static let selectionBadgeAlignment: Alignment = .bottomTrailing
-    public static let selectionShowsUnselectedCircle: Bool = false
-    public static let importButtonsShowIconOnly: Bool = true
-    public static let importButtonsAreRightAlignedVerticalStack: Bool = true
     public static let quickImportIconName: String = "bolt.fill"
     public static let customEditIconName: String = "plus"
     
@@ -141,69 +135,75 @@ public struct HomeView: View {
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let item = newItem else { return }
             isImportingPhoto = true
-            importStatusText = "正在載入相片預覽..."
+            importStatusText = "正在載入相片..."
             
             Task {
-                var previewLoaded = false
+                var loadedData: Data? = nil
+                var loadedOrientationCG: CGImage? = nil
                 
-                // 1. 若可獲取 PhotoKit 本機快取，嘗試直接取得即時低畫質/縮圖（通常 <10ms，無需等待 iCloud）
+                // 1. 優先透過 PhotoKit 請求當前編輯版本 (.current) 之 UIImage，完美保留相簿內旋轉與編輯後之方向
                 if let localId = item.itemIdentifier {
                     let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
                     if let asset = fetchResult.firstObject {
                         let options = PHImageRequestOptions()
-                        options.deliveryMode = .fastFormat
-                        options.isNetworkAccessAllowed = false
+                        options.version = .current
+                        options.isNetworkAccessAllowed = true
+                        options.deliveryMode = .highQualityFormat
                         options.isSynchronous = false
                         
-                        PHImageManager.default().requestImage(
-                            for: asset,
-                            targetSize: CGSize(width: 1600, height: 1600),
-                            contentMode: .aspectFit,
-                            options: options
-                        ) { uiImage, _ in
-                            guard let uiImage = uiImage, !previewLoaded else { return }
-                            if let data = uiImage.jpegData(compressionQuality: 0.8),
-                               let cg = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 1600) {
-                                Task { @MainActor in
-                                    guard !previewLoaded else { return }
-                                    previewLoaded = true
-                                    loadedCGImage = cg
-                                    if isQuickImportMode {
-                                        activeSheet = .quickImport
-                                    } else {
-                                        showingFullEditor = true
-                                    }
+                        // 取得已套用旋轉/編輯之 UIImage
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            PHImageManager.default().requestImage(
+                                for: asset,
+                                targetSize: PHImageManagerMaximumSize,
+                                contentMode: .default,
+                                options: options
+                            ) { uiImg, _ in
+                                if let uiImg {
+                                    loadedOrientationCG = uiImg.normalizedCGImage()
                                 }
+                                continuation.resume()
+                            }
+                        }
+                        
+                        // 同步取得當前檔案之 Data 用於 EXIF 欄位解析
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                                loadedData = data
+                                continuation.resume()
                             }
                         }
                     }
                 }
                 
-                // 2. 異步下載完整相片 Data（支援 iCloud 異步下載）
-                importStatusText = "正在下載高畫質原圖..."
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    let exif = ExifParserService.parse(imageData: data)
+                // 2. 若未取得，透過 Transferable 請求 .image 格式（由系統自動烘焙相片旋轉與裁切）
+                if loadedOrientationCG == nil {
+                    if let picked = try? await item.loadTransferable(type: PickedPhotoAsset.self) {
+                        loadedData = picked.data
+                        if let uiImg = UIImage(data: picked.data) {
+                            loadedOrientationCG = uiImg.normalizedCGImage()
+                        }
+                    }
+                }
+                
+                // 3. 最後備用：直接讀取 Data
+                if loadedData == nil {
+                    loadedData = try? await item.loadTransferable(type: Data.self)
+                }
+                if loadedOrientationCG == nil, let data = loadedData, let uiImg = UIImage(data: data) {
+                    loadedOrientationCG = uiImg.normalizedCGImage()
+                }
+                
+                if let finalCG = loadedOrientationCG {
+                    let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
                     loadedExif = exif
-                    
-                    // 若前一步未能取得快取縮圖，先以 ImageIO 硬體降採樣生成 1600px 快速圖
-                    if !previewLoaded {
-                        if let fastCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 1600) {
-                            previewLoaded = true
-                            loadedCGImage = fastCG
-                            if isQuickImportMode {
-                                activeSheet = .quickImport
-                            } else {
-                                showingFullEditor = true
-                            }
-                        }
-                    }
-                    
-                    // 3. 在背景生成無損完整解析度轉正 CGImage 並無縫升級為原圖
-                    if let fullCG = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: nil) {
-                        loadedCGImage = fullCG
+                    loadedCGImage = finalCG
+                    if isQuickImportMode {
+                        activeSheet = .quickImport
+                    } else {
+                        showingFullEditor = true
                     }
                 }
-                
                 isImportingPhoto = false
                 selectedPhotoItem = nil
             }
@@ -240,79 +240,67 @@ public struct HomeView: View {
     }
 
     private var topModeControls: some View {
-        GlassEffectContainer(spacing: ChromeMetrics.groupSpacing) {
+        let controls = TopControls(
+            isSelectMode: isSelectMode,
+            hasArtworks: !artworks.isEmpty,
+            isAllSelected: selectionState.isAllSelected(of: artworks.map(\.id))
+        )
+        return ChromeGlassGroup(morphToken: isSelectMode, animation: .smooth(duration: 0.35)) {
             HStack(spacing: ChromeMetrics.groupSpacing) {
-                leadingModeControl
-                if isSelectMode || !artworks.isEmpty {
-                    trailingModeControl
+                topControlButton(controls.leading, morphID: TopControls.leadingMorphID)
+                if let trailing = controls.trailing {
+                    topControlButton(trailing, morphID: TopControls.trailingMorphID)
                 }
             }
         }
-        .animation(.smooth(duration: 0.35), value: isSelectMode)
     }
 
     @ViewBuilder
-    private var leadingModeControl: some View {
-        if isSelectMode {
-            let isAllSelected = !artworks.isEmpty && selectionState.selectedIDs.count == artworks.count
-            Button {
-                selectionState.toggleSelectAll(from: artworks.map(\.id))
-            } label: {
-                Text(isAllSelected ? "取消全選" : "全選")
+    private func topControlButton(_ control: TopControl, morphID: String) -> some View {
+        let chromeID = ChromeMorphID(morphID, in: homeChrome)
+        let button = Button {
+            perform(control)
+        } label: {
+            switch control.glyph {
+            case .symbol(let name):
+                Image(systemName: name)
+                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
+                    .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
+            case .text(let title):
+                Text(title)
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
                     .frame(minWidth: Self.modeControlMinWidth, minHeight: ChromeMetrics.capsuleHeight)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("home_select_all_button")
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .glassEffectID("home-leading", in: homeChrome)
-        } else {
-            Button {
-                activeSheet = .settings
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
-                    .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("設定")
-            .accessibilityIdentifier("home_settings_button")
-            .glassEffect(.regular.interactive(), in: .circle)
-            .glassEffectID("home-leading", in: homeChrome)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(control.accessibilityLabel)
+        .accessibilityIdentifier(control.accessibilityIdentifier)
+
+        switch control.glyph {
+        case .symbol:
+            button
+                .liquidGlassCircle(size: ChromeMetrics.circle, morphID: chromeID)
+                .id(control.accessibilityIdentifier)
+        case .text:
+            button
+                .liquidGlassCapsule(height: nil, horizontalPadding: nil, morphID: chromeID)
+                .id(control.accessibilityIdentifier)
         }
     }
 
-    @ViewBuilder
-    private var trailingModeControl: some View {
-        if isSelectMode {
-            Button {
-                isSelectMode = false
-                selectionState.deselectAll()
-            } label: {
-                Image(systemName: Self.selectionCloseButtonIcon)
-                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
-                    .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("結束選擇")
-            .accessibilityIdentifier("home_select_done_button")
-            .glassEffect(.regular.interactive(), in: .circle)
-            .glassEffectID("home-trailing", in: homeChrome)
-        } else {
-            Button {
-                isSelectMode = true
-                selectionState.deselectAll()
-            } label: {
-                Text("選擇")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.primary)
-                    .frame(minWidth: Self.modeControlMinWidth, minHeight: ChromeMetrics.capsuleHeight)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("home_select_button")
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .glassEffectID("home-trailing", in: homeChrome)
+    private func perform(_ control: TopControl) {
+        switch control {
+        case .settings:
+            activeSheet = .settings
+        case .selectAll:
+            selectionState.toggleSelectAll(from: artworks.map(\.id))
+        case .enterSelection:
+            isSelectMode = true
+            selectionState.deselectAll()
+        case .exitSelection:
+            isSelectMode = false
+            selectionState.deselectAll()
         }
     }
     
@@ -429,21 +417,11 @@ public struct HomeView: View {
     
     // MARK: - 底部浮動液態玻璃操作列
     private var bottomActionFloatingBar: some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: ChromeMetrics.groupSpacing) {
-                    if isSelectMode {
-                        selectionBottomButtons
-                    } else {
-                        bottomButtonsContent
-                    }
-                }
+        ChromeGlassGroup {
+            if isSelectMode {
+                selectionBottomButtons
             } else {
-                if isSelectMode {
-                    selectionBottomButtons
-                } else {
-                    bottomButtonsContent
-                }
+                bottomButtonsContent
             }
         }
         .padding(.horizontal, ChromeMetrics.edgeHorizontal)
@@ -534,13 +512,15 @@ public struct HomeView: View {
     }
     
     private func deleteSingleArtwork(_ record: ArtworkRecord) {
-        withAnimation {
+        let libraryIsEmpty = withAnimation {
             selectionState.selectedIDs.remove(record.id)
             modelContext.delete(record)
             try? modelContext.save()
-            if artworks.isEmpty {
-                isSelectMode = false
-            }
+            return artworks.isEmpty
+        }
+        if libraryIsEmpty {
+            // ChromeGlassGroup morphs this flag. withAnimation would also scale the checkmark.
+            isSelectMode = false
         }
     }
     
@@ -560,8 +540,9 @@ public struct HomeView: View {
             }
             try? modelContext.save()
             selectionState.deselectAll()
-            isSelectMode = false
         }
+        // ChromeGlassGroup morphs this flag. withAnimation would also scale the checkmark.
+        isSelectMode = false
     }
     
     private func loadDemoPhoto(quickImport: Bool = false) {
@@ -571,6 +552,80 @@ public struct HomeView: View {
             activeSheet = .quickImport
         } else {
             showingFullEditor = true
+        }
+    }
+}
+
+extension HomeView {
+    enum TopControl: Equatable {
+        case settings
+        case selectAll(isAllSelected: Bool)
+        case enterSelection
+        case exitSelection
+
+        enum Glyph: Equatable {
+            case symbol(String)
+            case text(String)
+        }
+
+        var glyph: Glyph {
+            switch self {
+            case .settings:
+                return .symbol("gearshape")
+            case .selectAll(let isAllSelected):
+                return .text(isAllSelected ? "取消全選" : "全選")
+            case .enterSelection:
+                return .text("選擇")
+            case .exitSelection:
+                return .symbol(HomeView.selectionCloseButtonIcon)
+            }
+        }
+
+        var accessibilityLabel: String {
+            switch self {
+            case .settings:
+                return "設定"
+            case .selectAll(let isAllSelected):
+                return isAllSelected ? "取消全選" : "全選"
+            case .enterSelection:
+                return "選擇"
+            case .exitSelection:
+                return "結束選擇"
+            }
+        }
+
+        var accessibilityIdentifier: String {
+            switch self {
+            case .settings:
+                return "home_settings_button"
+            case .selectAll:
+                return "home_select_all_button"
+            case .enterSelection:
+                return "home_select_button"
+            case .exitSelection:
+                return "home_select_done_button"
+            }
+        }
+    }
+
+    struct TopControls: Equatable {
+        static let leadingMorphID = "home-leading"
+        static let trailingMorphID = "home-trailing"
+
+        let leading: TopControl
+        let trailing: TopControl?
+
+        init(isSelectMode: Bool, hasArtworks: Bool, isAllSelected: Bool) {
+            if isSelectMode {
+                leading = .selectAll(isAllSelected: isAllSelected)
+                trailing = .exitSelection
+            } else if hasArtworks {
+                leading = .settings
+                trailing = .enterSelection
+            } else {
+                leading = .settings
+                trailing = nil
+            }
         }
     }
 }

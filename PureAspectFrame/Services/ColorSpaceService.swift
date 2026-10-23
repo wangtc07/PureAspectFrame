@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 /// 提供色彩空間轉換 (Display P3 -> sRGB) 與 EXIF/ICC 元資料無損寫回管線服務
-public final class ColorSpaceService: Sendable {
+public nonisolated final class ColorSpaceService: Sendable {
     
     /// 將 CGImage 轉換為標準 sRGB 色彩空間，避免在不支援廣色域的 SNS 或平台上產生發灰或偏色
     public static func convertTosRGB(_ image: CGImage) -> CGImage? {
@@ -76,6 +76,18 @@ public final class ColorSpaceService: Sendable {
             if let fl35 = meta.focalLengthIn35mm { exifDict[kCGImagePropertyExifFocalLenIn35mmFilm as String] = fl35 }
             if let fn = meta.fNumber { exifDict[kCGImagePropertyExifFNumber as String] = fn }
             if let iso = meta.iso { exifDict[kCGImagePropertyExifISOSpeedRatings as String] = [iso] }
+            if let ss = meta.shutterSpeed, let seconds = parseShutterSpeedToSeconds(ss), seconds > 0 {
+                exifDict[kCGImagePropertyExifExposureTime as String] = seconds
+            }
+            if let date = meta.dateTimeOriginal {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+                let dateString = formatter.string(from: date)
+                exifDict[kCGImagePropertyExifDateTimeOriginal as String] = dateString
+                exifDict[kCGImagePropertyExifDateTimeDigitized as String] = dateString
+                tiffDict[kCGImagePropertyTIFFDateTime as String] = dateString
+            }
             
             properties[kCGImagePropertyTIFFDictionary as String] = tiffDict
             properties[kCGImagePropertyExifDictionary as String] = exifDict
@@ -88,6 +100,40 @@ public final class ColorSpaceService: Sendable {
         }
         
         return mutableData as Data
+    }
+    
+    /// 解析快門速度字串為秒數 (例如 "1/250" -> 0.004, "0.5s" -> 0.5)
+    public static func parseShutterSpeedToSeconds(_ str: String) -> Double? {
+        let clean = str.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "s", with: "")
+        if clean.contains("/") {
+            let parts = clean.split(separator: "/")
+            if parts.count == 2,
+               let num = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+               let denom = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+               denom > 0 {
+                return num / denom
+            }
+        }
+        return Double(clean)
+    }
+    
+    /// 建立分享用暫存 JPEG 檔案 (包含完整 EXIF 元資料)
+    public static func writeShareJPEG(
+        image: CGImage,
+        exif: ExifMetadata?
+    ) throws -> URL {
+        guard let data = exportImageWithMetadata(image: image, metadata: exif, compressionQuality: 0.95) else {
+            throw ExportError.jpegEncodingFailed
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+        let fileName = "share_\(UUID().uuidString).jpg"
+        let fileURL = tempDir.appendingPathComponent(fileName)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            throw ExportError.fileWriteFailed
+        }
+        return fileURL
     }
     
     // MARK: - 色彩格式轉換 (HSB / RGB / Hex)

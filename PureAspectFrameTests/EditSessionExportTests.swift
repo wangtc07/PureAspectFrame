@@ -1,0 +1,105 @@
+import CoreGraphics
+import Foundation
+import SwiftData
+import Testing
+@testable import PureAspectFrame
+
+@MainActor
+struct EditSessionExportTests {
+    private func makeContainer() throws -> ModelContainer {
+        let schema = Schema([ManualLens.self, FrameTemplate.self, ArtworkRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    private func makeEntry(id: UUID = UUID()) -> PhotoEntry {
+        let entry = PhotoEntry(
+            id: id,
+            pixelSize: CGSize(width: 1000, height: 800),
+            assetLocalIdentifier: "test-\(id.uuidString)"
+        )
+        return entry
+    }
+
+    private enum MockExportError: Error {
+        case simulatedFailure
+    }
+
+    @Test
+    func testExportFailureDoesNotRecordAnyArtwork() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let entry1 = makeEntry()
+        let entry2 = makeEntry()
+        let session = EditSession(entries: [entry1, entry2])
+
+        var renderedCount = 0
+        do {
+            try await session.export(
+                .sns,
+                recordingIn: context,
+                renderSliceHandler: { _, _ in
+                    renderedCount += 1
+                    if renderedCount == 2 {
+                        throw MockExportError.simulatedFailure
+                    }
+                    return [DemoImageProvider.makeDemoImage(width: 100, height: 100)]
+                }
+            )
+            Issue.record("Export should have failed on second image")
+        } catch {
+            // Expected
+        }
+
+        let records = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(records.isEmpty, "當第二張渲染失敗時，全部相片皆不應寫入資料庫")
+    }
+
+    @Test
+    func testExportSuccessCreatesRecordsAndUpsertsOnSubsequentExport() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let entry1 = makeEntry()
+        let entry2 = makeEntry()
+        let session = EditSession(entries: [entry1, entry2])
+
+        // 第一次成功導出
+        let urls = try await session.export(
+            .sns,
+            recordingIn: context,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 100, height: 100)]
+            }
+        )
+        #expect(urls.count == 2)
+
+        let initialRecords = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(initialRecords.count == 2, "全部成功時作品數應增加 2 筆")
+
+        let batchID = session.batchID
+        for record in initialRecords {
+            #expect(record.batchID == batchID, "批次內所有作品應共用 batchID")
+            #expect(record.id == entry1.id || record.id == entry2.id, "作品 id 應等於 entry id")
+        }
+
+        // 第二次在同一個 session 再次導出 -> upsert，筆數仍為 2
+        let secondURLs = try await session.export(
+            .sns,
+            recordingIn: context,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 100, height: 100)]
+            }
+        )
+        #expect(secondURLs.count == 2)
+
+        let subsequentRecords = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(subsequentRecords.count == 2, "同一個工作階段再次導出，作品筆數不變")
+
+        // 離開不應保存或新增紀錄
+        session.leave()
+        let recordsAfterLeave = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(recordsAfterLeave.count == 2)
+    }
+}

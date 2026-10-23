@@ -10,6 +10,7 @@ public enum ChromeMetrics {
     public static let edgeHorizontal: CGFloat = 16
     public static let edgeBottom: CGFloat = 12
     public static let groupSpacing: CGFloat = 12
+    public static let materialStrokeWidth: CGFloat = 0.6
 }
 
 public enum ChromeInk {
@@ -35,6 +36,27 @@ public enum ChromeFallbackStroke {
         case .primary: return .primary.opacity(0.14)
         case .white: return .white.opacity(0.16)
         }
+    }
+}
+
+public struct ChromeMorphID: Hashable {
+    let id: String
+    let namespace: Namespace.ID
+
+    public init(_ id: String, in namespace: Namespace.ID) {
+        self.id = id
+        self.namespace = namespace
+    }
+}
+
+struct ChromeMaterialBackground<S: InsettableShape>: ViewModifier {
+    var shape: S
+    var stroke: ChromeFallbackStroke
+
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(stroke.color, lineWidth: ChromeMetrics.materialStrokeWidth))
     }
 }
 
@@ -80,6 +102,7 @@ private struct LiquidGlassCircleModifier: ViewModifier {
     var size: CGFloat
     var ink: ChromeInk?
     var fallbackStroke: ChromeFallbackStroke
+    var morphID: ChromeMorphID?
 
     func body(content: Content) -> some View {
         let framed = content
@@ -89,10 +112,9 @@ private struct LiquidGlassCircleModifier: ViewModifier {
             framed
                 .contentShape(Circle())
                 .glassEffect(.regular.interactive(), in: .circle)
+                .chromeGlassID(morphID)
         } else {
-            framed
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(fallbackStroke.color, lineWidth: 0.6))
+            framed.modifier(ChromeMaterialBackground(shape: Circle(), stroke: fallbackStroke))
         }
     }
 }
@@ -103,6 +125,7 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
     var ink: ChromeInk?
     var interactive: Bool
     var fallbackStroke: ChromeFallbackStroke
+    var morphID: ChromeMorphID?
 
     func body(content: Content) -> some View {
         let framed = content
@@ -114,13 +137,14 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                 framed
                     .contentShape(Capsule())
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    .chromeGlassID(morphID)
             } else {
-                framed.glassEffect(.regular, in: .capsule)
+                framed
+                    .glassEffect(.regular, in: .capsule)
+                    .chromeGlassID(morphID)
             }
         } else {
-            framed
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(fallbackStroke.color, lineWidth: 0.6))
+            framed.modifier(ChromeMaterialBackground(shape: Capsule(), stroke: fallbackStroke))
         }
     }
 }
@@ -140,9 +164,24 @@ private struct LiquidGlassRoundedRectModifier: ViewModifier {
                 content.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
             }
         } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(fallbackStroke.color, lineWidth: 0.6))
+            content.modifier(
+                ChromeMaterialBackground(
+                    shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                    stroke: fallbackStroke
+                )
+            )
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private extension View {
+    @ViewBuilder
+    func chromeGlassID(_ morphID: ChromeMorphID?) -> some View {
+        if let morphID {
+            glassEffectID(morphID.id, in: morphID.namespace)
+        } else {
+            self
         }
     }
 }
@@ -151,9 +190,10 @@ public extension View {
     func liquidGlassCircle(
         size: CGFloat = ChromeMetrics.circle,
         ink: ChromeInk? = nil,
-        fallbackStroke: ChromeFallbackStroke = .primary
+        fallbackStroke: ChromeFallbackStroke = .primary,
+        morphID: ChromeMorphID? = nil
     ) -> some View {
-        modifier(LiquidGlassCircleModifier(size: size, ink: ink, fallbackStroke: fallbackStroke))
+        modifier(LiquidGlassCircleModifier(size: size, ink: ink, fallbackStroke: fallbackStroke, morphID: morphID))
     }
 
     func liquidGlassCapsule(
@@ -161,7 +201,8 @@ public extension View {
         horizontalPadding: CGFloat? = ChromeMetrics.capsuleHPadding,
         ink: ChromeInk? = nil,
         interactive: Bool = true,
-        fallbackStroke: ChromeFallbackStroke = .primary
+        fallbackStroke: ChromeFallbackStroke = .primary,
+        morphID: ChromeMorphID? = nil
     ) -> some View {
         modifier(
             LiquidGlassCapsuleModifier(
@@ -169,7 +210,8 @@ public extension View {
                 horizontalPadding: horizontalPadding,
                 ink: ink,
                 interactive: interactive,
-                fallbackStroke: fallbackStroke
+                fallbackStroke: fallbackStroke,
+                morphID: morphID
             )
         )
     }
@@ -186,6 +228,46 @@ public extension View {
                 fallbackStroke: fallbackStroke
             )
         )
+    }
+}
+
+public struct ChromeGlassGroup<Content: View>: View {
+    private let spacing: CGFloat
+    private let morphToken: Bool?
+    private let animation: Animation?
+    private let content: Content
+
+    public init(
+        spacing: CGFloat = ChromeMetrics.groupSpacing,
+        morphToken: Bool? = nil,
+        animation: Animation? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.spacing = spacing
+        self.morphToken = morphToken
+        self.animation = animation
+        self.content = content()
+    }
+
+    public var body: some View {
+        if #available(iOS 26.0, *) {
+            glass
+        } else {
+            content.transaction { $0.disablesAnimations = true }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    @ViewBuilder
+    private var glass: some View {
+        let grouped = GlassEffectContainer(spacing: spacing) {
+            content
+        }
+        if let morphToken, let animation {
+            grouped.animation(animation, value: morphToken)
+        } else {
+            grouped
+        }
     }
 }
 
@@ -214,40 +296,6 @@ public struct ChromeCircleButton: View {
             Image(systemName: systemName)
                 .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
                 .liquidGlassCircle(size: ChromeMetrics.circle, ink: ink)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-    }
-}
-
-public struct ChromeCapsuleButton<Label: View>: View {
-    public var ink: ChromeInk = .primary
-    public var accessibilityLabel: String
-    public let action: () -> Void
-    @ViewBuilder public var label: () -> Label
-
-    public init(
-        ink: ChromeInk = .primary,
-        accessibilityLabel: String,
-        action: @escaping () -> Void,
-        @ViewBuilder label: @escaping () -> Label
-    ) {
-        self.ink = ink
-        self.accessibilityLabel = accessibilityLabel
-        self.action = action
-        self.label = label
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            label()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .liquidGlassCapsule(
-                    height: ChromeMetrics.capsuleHeight,
-                    horizontalPadding: ChromeMetrics.capsuleHPadding,
-                    ink: ink
-                )
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
@@ -327,103 +375,6 @@ public struct SettingsRowLabel: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - 四邊留白邊界與尺標圖示 (比照專業設計工具與羅馬數字 I / H 尺標)
-
-public struct PaddingEdgeIcon: View {
-    public let edge: PaddingEdge
-    public var isSelected: Bool
-
-    public init(edge: PaddingEdge, isSelected: Bool = false) {
-        self.edge = edge
-        self.isSelected = isSelected
-    }
-
-    public var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let strokeWidth: CGFloat = 1.5
-
-            ZStack {
-                // 1. 內襯相片微弱示意方框 (對齊設計工具之物件邊界示意)
-                switch edge {
-                case .top:
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
-                        .frame(width: w * 0.55, height: h * 0.45)
-                        .position(x: w * 0.5, y: h * 0.72)
-                case .bottom:
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
-                        .frame(width: w * 0.55, height: h * 0.45)
-                        .position(x: w * 0.5, y: h * 0.28)
-                case .left:
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
-                        .frame(width: w * 0.45, height: h * 0.55)
-                        .position(x: w * 0.72, y: h * 0.5)
-                case .right:
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
-                        .frame(width: w * 0.45, height: h * 0.55)
-                        .position(x: w * 0.28, y: h * 0.5)
-                }
-
-                // 2. 邊距標尺與邊界線 (羅馬數字 I 與橫向 H 幾何尺標)
-                Path { path in
-                    switch edge {
-                    case .top:
-                        // 上方外畫布邊界橫線
-                        path.move(to: CGPoint(x: w * 0.15, y: h * 0.16))
-                        path.addLine(to: CGPoint(x: w * 0.85, y: h * 0.16))
-                        // 上方相片邊界橫線
-                        path.move(to: CGPoint(x: w * 0.22, y: h * 0.50))
-                        path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                        // 垂直邊距連接尺標 (形成羅馬數字 I)
-                        path.move(to: CGPoint(x: w * 0.5, y: h * 0.16))
-                        path.addLine(to: CGPoint(x: w * 0.5, y: h * 0.50))
-
-                    case .bottom:
-                        // 下方相片邊界橫線
-                        path.move(to: CGPoint(x: w * 0.22, y: h * 0.50))
-                        path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                        // 下方外畫布邊界橫線
-                        path.move(to: CGPoint(x: w * 0.15, y: h * 0.84))
-                        path.addLine(to: CGPoint(x: w * 0.85, y: h * 0.84))
-                        // 垂直邊距連接尺標 (形成羅馬數字 I)
-                        path.move(to: CGPoint(x: w * 0.5, y: h * 0.50))
-                        path.addLine(to: CGPoint(x: w * 0.5, y: h * 0.84))
-
-                    case .left:
-                        // 左側外畫布邊界豎線
-                        path.move(to: CGPoint(x: w * 0.16, y: h * 0.15))
-                        path.addLine(to: CGPoint(x: w * 0.16, y: h * 0.85))
-                        // 左側相片邊界豎線
-                        path.move(to: CGPoint(x: w * 0.50, y: h * 0.22))
-                        path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.78))
-                        // 水平邊距連接尺標 (形成橫向羅馬數字 I / H)
-                        path.move(to: CGPoint(x: w * 0.16, y: h * 0.5))
-                        path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.5))
-
-                    case .right:
-                        // 右側相片邊界豎線
-                        path.move(to: CGPoint(x: w * 0.50, y: h * 0.22))
-                        path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.78))
-                        // 右側外畫布邊界豎線
-                        path.move(to: CGPoint(x: w * 0.84, y: h * 0.15))
-                        path.addLine(to: CGPoint(x: w * 0.84, y: h * 0.85))
-                        // 水平邊距連接尺標 (形成橫向羅馬數字 I / H)
-                        path.move(to: CGPoint(x: w * 0.50, y: h * 0.5))
-                        path.addLine(to: CGPoint(x: w * 0.84, y: h * 0.5))
-                    }
-                }
-                .stroke(style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
-            }
-        }
-        .frame(width: 20, height: 20)
     }
 }
 

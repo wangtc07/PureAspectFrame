@@ -1,25 +1,14 @@
 import SwiftUI
 
-/// SNS 平台種類
-public enum SNSTargetPlatform: String, CaseIterable, Identifiable {
-    case instagram = "Instagram"
-    case threads = "Threads"
-    case xTwitter = "X (Twitter)"
-    case redBook = "小紅書"
-    
+extension SNSPlatform: Identifiable {
     public var id: String { rawValue }
     
-    public var postCornerRadius: CGFloat {
+    public var displayName: String {
         switch self {
-        case .instagram: return 0
-        case .threads: return 12
-        case .xTwitter: return 16
-        case .redBook: return 8
+        case .instagram: return "Instagram"
+        case .threads: return "Threads"
+        case .x: return "X (Twitter)"
         }
-    }
-    
-    public var supportsPinchToMerge: Bool {
-        self == .threads
     }
 }
 
@@ -473,7 +462,7 @@ public struct SNSPreviewView: View {
     var renderedImage: CGImage?
     var slices: [CGImage]
     
-    @State private var selectedPlatform: SNSTargetPlatform
+    @State private var selectedPlatform: SNSPlatform
     @State private var instagramPageIndex: Int = 0
     @State private var isThreadsMerged: Bool
     @State private var threadsPinchScale: CGFloat = 1.0
@@ -481,60 +470,44 @@ public struct SNSPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     
     // MARK: - 中性假資料常數與互動圖示規格
-    public static let usesLeadingCloseButton: Bool = true
     public static let placeholderUsername: String = "username"
     public static let placeholderHandle: String = "@user_id"
     public static let placeholderCaption: String = "2026.10.20  📷 ✨"
     
-    public static func actionIconNames(for platform: SNSTargetPlatform) -> [String] {
-        switch platform {
-        case .instagram:
-            return ["heart", "message", "arrow.2.squarepath", "paperplane", "bookmark"]
-        case .threads:
-            return ["heart", "message", "arrow.2.squarepath", "paperplane"]
-        case .xTwitter:
-            return ["bubble.left", "arrow.2.squarepath", "heart", "bookmark", "square.and.arrow.up"]
-        case .redBook:
-            return ["heart", "star", "bubble.right", "square.and.arrow.up"]
-        }
-    }
-    
     /// 各平台實際官方 SVG 向量圖示列
-    public static func officialActionIcons(for platform: SNSTargetPlatform) -> [SNSOfficialIcon] {
+    public static func officialActionIcons(for platform: SNSPlatform) -> [SNSOfficialIcon] {
         switch platform {
         case .instagram:
             return [.igHeart, .igComment, .igRepost, .igShare, .igBookmark]
         case .threads:
             return [.igHeart, .igComment, .igRepost, .igShare]
-        case .xTwitter:
+        case .x:
             return [.xReply, .xRetweet, .xHeart, .xBookmark, .xShare]
-        case .redBook:
-            return [.igHeart, .igComment, .igShare, .igBookmark]
         }
     }
     
     // MARK: - 各平台真實貼文圖片區域幾何與比例計算常數
     
-    /// Threads 雙圖分開與捏合合體之間隙
+    /// Threads 雙圖分開與捏合合體之間隙 (6pt / 0pt)
     public static func threadsGap(isMerged: Bool) -> CGFloat {
-        isMerged ? 0.0 : 6.0
+        isMerged ? 0.0 : SNSDisplaySpec.spec(for: .threads).previewSeamGap
     }
     
-    /// Threads 雙圖分開與捏合合體之相鄰內側圓角
+    /// Threads 雙圖分開與捏合合體之相鄰內側圓角 (12pt / 0pt)
     public static func threadsInnerCornerRadius(isMerged: Bool) -> CGFloat {
-        isMerged ? 0.0 : 12.0
+        isMerged ? 0.0 : SNSDisplaySpec.spec(for: .threads).previewCornerRadius
     }
-    
-    /// X (Twitter) 水平滾動多圖間隙 (4pt)
-    public static let xTwitterCarouselGap: CGFloat = 4.0
     
     /// X (Twitter) 貼文圖片圓角 (12pt)
-    public static let xTwitterMediaCornerRadius: CGFloat = 12.0
+    public static var xTwitterMediaCornerRadius: CGFloat {
+        SNSDisplaySpec.spec(for: .x).previewCornerRadius
+    }
     
-    /// Instagram 滿版寬度下，依據第一張圖片真實比例動態計算容器高度（支援 1.91:1 橫圖至 3:4 直圖）
+    /// Instagram 滿版寬度下，依據第一張圖片真實比例動態計算容器高度（依 SNSDisplaySpec 支援 1.91:1 橫圖至 0.8:1 直圖）
     public static func instagramMediaHeight(containerWidth: CGFloat, imageAspectRatio: CGFloat) -> CGFloat {
         guard containerWidth > 0, imageAspectRatio > 0 else { return containerWidth }
-        let clampedAspect = min(max(imageAspectRatio, 0.75), 1.91)
+        let spec = SNSDisplaySpec.spec(for: .instagram)
+        let clampedAspect = min(max(imageAspectRatio, spec.minAspectRatio), spec.maxAspectRatio ?? 1.91)
         return containerWidth / clampedAspect
     }
     
@@ -565,7 +538,7 @@ public struct SNSPreviewView: View {
     public init(
         renderedImage: CGImage?,
         slices: [CGImage],
-        initialPlatform: SNSTargetPlatform = .instagram,
+        initialPlatform: SNSPlatform = .instagram,
         initialInstagramPageIndex: Int = 0,
         initialIsThreadsMerged: Bool = false
     ) {
@@ -592,8 +565,8 @@ public struct SNSPreviewView: View {
                 VStack(spacing: 12) {
                     // 1. 平台切換分段選擇器
                     Picker("發佈平台", selection: $selectedPlatform) {
-                        ForEach(SNSTargetPlatform.allCases) { p in
-                            Text(p.rawValue).tag(p)
+                        ForEach(SNSPlatform.allCases) { p in
+                            Text(p.displayName).tag(p)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -636,10 +609,8 @@ public struct SNSPreviewView: View {
                                 instagramPostView(screenWidth: screenWidth)
                             case .threads:
                                 threadsPostView(screenWidth: screenWidth)
-                            case .xTwitter:
+                            case .x:
                                 xTwitterPostView(screenWidth: screenWidth)
-                            case .redBook:
-                                redBookPostView(screenWidth: screenWidth)
                             }
                         }
                         .padding(.vertical, 6)
@@ -900,16 +871,17 @@ public struct SNSPreviewView: View {
                         }
                 )
             } else if let img = displayImages.first {
+                let spec = SNSDisplaySpec.spec(for: .threads)
                 let availableW = screenWidth - 24
-                let ratio = min(max(aspectRatio(of: img), 0.75), 1.91)
+                let ratio = max(aspectRatio(of: img), spec.minAspectRatio)
                 let singleH = availableW / ratio
                 Image(decorative: img, scale: 1.0)
                     .resizable()
                     .scaledToFill()
                     .frame(width: availableW, height: singleH)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: spec.previewCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: spec.previewCornerRadius, style: .continuous)
                             .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
                     )
                     .padding(.horizontal, 12)
@@ -955,8 +927,12 @@ public struct SNSPreviewView: View {
     // =========================================================================
     @ViewBuilder
     private func xTwitterPostView(screenWidth: CGFloat) -> some View {
-        // 實機比例：carouselHeight = 399 / 472 * screenWidth (約 0.845 * screenWidth)
-        let baseCarouselHeight = round(screenWidth * (399.0 / 472.0))
+        let spec = SNSDisplaySpec.spec(for: .x)
+        let availableW = screenWidth - 20
+        // 4格網格高度：以 16:9 作為多圖網格容器整體比例
+        let gridHeight = round(availableW * (9.0 / 16.0))
+        let gridGap = spec.previewSeamGap
+        let cornerRadius = spec.previewCornerRadius
         
         VStack(alignment: .leading, spacing: 0) {
             // 1. 帳號列 (頭像 + username + 官方 X 藍勾勾 + @user_id + 右側官方 X.com 標誌)
@@ -995,45 +971,121 @@ public struct SNSPreviewView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             
-            // 3. 貼文圖片區 (左留白 10pt、右側出血水平滾動、4pt 間隙、12pt 圓角、依真實切片比例計算寬度)
-            if displayImages.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Self.xTwitterCarouselGap) {
-                        ForEach(0..<displayImages.count, id: \.self) { idx in
-                            let img = displayImages[idx]
-                            let ratio = aspectRatio(of: img)
-                            let itemSize = Self.xTwitterCarouselItemSize(
-                                carouselHeight: baseCarouselHeight,
-                                imageAspectRatio: ratio
-                            )
-                            Image(decorative: img, scale: 1.0)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: itemSize.width, height: itemSize.height)
-                                .clipShape(RoundedRectangle(cornerRadius: Self.xTwitterMediaCornerRadius, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Self.xTwitterMediaCornerRadius, style: .continuous)
-                                        .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
-                                )
-                        }
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 10)
-                }
-            } else if let img = displayImages.first {
-                let availableW = screenWidth - 20
-                let ratio = min(max(aspectRatio(of: img), 0.75), 2.0)
+            // 3. 貼文圖片區 (單張 9:19…2:1；多張最多 4 格網格：2 張左右半，3 張左一右二，4 張四宮格；超過 4 張預覽說明放不下但導出仍交出全部分片)
+            if displayImages.count == 1, let img = displayImages.first {
+                let ratio = min(max(aspectRatio(of: img), spec.minAspectRatio), spec.maxAspectRatio ?? 2.0)
                 let singleH = availableW / ratio
                 Image(decorative: img, scale: 1.0)
                     .resizable()
                     .scaledToFill()
                     .frame(width: availableW, height: singleH)
-                    .clipShape(RoundedRectangle(cornerRadius: Self.xTwitterMediaCornerRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: Self.xTwitterMediaCornerRadius, style: .continuous)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
                     )
                     .padding(.horizontal, 10)
+            } else if displayImages.count == 2 {
+                let cellW = (availableW - gridGap) / 2
+                HStack(spacing: gridGap) {
+                    Image(decorative: displayImages[0], scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: cellW, height: gridHeight)
+                        .clipped()
+                    Image(decorative: displayImages[1], scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: cellW, height: gridHeight)
+                        .clipped()
+                }
+                .frame(width: availableW, height: gridHeight)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
+                )
+                .padding(.horizontal, 10)
+            } else if displayImages.count == 3 {
+                let colW = (availableW - gridGap) / 2
+                let subH = (gridHeight - gridGap) / 2
+                HStack(spacing: gridGap) {
+                    Image(decorative: displayImages[0], scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: colW, height: gridHeight)
+                        .clipped()
+                    VStack(spacing: gridGap) {
+                        Image(decorative: displayImages[1], scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: colW, height: subH)
+                            .clipped()
+                        Image(decorative: displayImages[2], scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: colW, height: subH)
+                            .clipped()
+                    }
+                }
+                .frame(width: availableW, height: gridHeight)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
+                )
+                .padding(.horizontal, 10)
+            } else if displayImages.count >= 4 {
+                let cellW = (availableW - gridGap) / 2
+                let cellH = (gridHeight - gridGap) / 2
+                VStack(spacing: 8) {
+                    VStack(spacing: gridGap) {
+                        HStack(spacing: gridGap) {
+                            Image(decorative: displayImages[0], scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: cellW, height: cellH)
+                                .clipped()
+                            Image(decorative: displayImages[1], scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: cellW, height: cellH)
+                                .clipped()
+                        }
+                        HStack(spacing: gridGap) {
+                            Image(decorative: displayImages[2], scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: cellW, height: cellH)
+                                .clipped()
+                            Image(decorative: displayImages[3], scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: cellW, height: cellH)
+                                .clipped()
+                        }
+                    }
+                    .frame(width: availableW, height: gridHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
+                    )
+                    
+                    if displayImages.count > 4 {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(.secondary)
+                            Text("X 一則貼文最多容納 4 格網格。目前切片共 \(displayImages.count) 張，單則貼文放不下；導出時仍會交付全部分片，發佈時請分多則貼文上傳。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineSpacing(2)
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, 10)
             }
             
             // 4. 時間與觀看數列
@@ -1084,103 +1136,6 @@ public struct SNSPreviewView: View {
             
             Divider()
                 .padding(.horizontal, 12)
-        }
-    }
-    
-    // =========================================================================
-    // MARK: - 4. 小紅書 完整貼文預覽區
-    // =========================================================================
-    @ViewBuilder
-    private func redBookPostView(screenWidth: CGFloat) -> some View {
-        let availableW = screenWidth - 24
-        let firstAspect = displayImages.first.map { aspectRatio(of: $0) } ?? 0.75
-        let clampedAspect = min(max(firstAspect, 0.75), 1.33)
-        let mediaHeight = availableW / clampedAspect
-        
-        VStack(alignment: .leading, spacing: 10) {
-            // 1. 帳號列
-            HStack(spacing: 10) {
-                placeholderAvatar(size: 32)
-                Text(Self.placeholderUsername)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            
-            // 2. 圖片區
-            if displayImages.count > 1 {
-                TabView(selection: $instagramPageIndex) {
-                    ForEach(0..<displayImages.count, id: \.self) { idx in
-                        Image(decorative: displayImages[idx], scale: 1.0)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: availableW, height: mediaHeight)
-                            .clipped()
-                            .tag(idx)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(width: availableW, height: mediaHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .padding(.horizontal, 12)
-                .overlay(alignment: .topTrailing) {
-                    Text("\(instagramPageIndex + 1)/\(displayImages.count)")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.6), in: Capsule())
-                        .padding(.trailing, 22)
-                        .padding(.top, 10)
-                }
-                
-                HStack(spacing: 5) {
-                    Spacer()
-                    ForEach(0..<displayImages.count, id: \.self) { idx in
-                        Circle()
-                            .fill(idx == instagramPageIndex ? Color(hex: "#FF2442") : Color.secondary.opacity(0.35))
-                            .frame(width: 5.5, height: 5.5)
-                    }
-                    Spacer()
-                }
-            } else if let img = displayImages.first {
-                Image(decorative: img, scale: 1.0)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: availableW, height: mediaHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding(.horizontal, 12)
-            }
-            
-            // 3. 內文與互動分享列
-            Text(Self.placeholderCaption)
-                .font(.system(size: 14))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 14)
-            
-            HStack(spacing: 20) {
-                HStack(spacing: 4) {
-                    Image(systemName: "heart")
-                    Text("32")
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "star")
-                    Text("16")
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "bubble.right")
-                    Text("4")
-                }
-                Spacer()
-                Image(systemName: "square.and.arrow.up")
-            }
-            .font(.system(size: 14))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .padding(.top, 2)
         }
     }
 }
