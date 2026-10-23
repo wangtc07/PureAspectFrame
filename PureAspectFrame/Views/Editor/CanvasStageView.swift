@@ -17,6 +17,48 @@ public struct CanvasStageView: View {
     @State private var stageZoomOffset: CGSize = .zero
     @State private var stageBaseScale: CGFloat = 1.0
     @State private var stageBaseOffset: CGSize = .zero
+    /// 底部編輯欄與鍵盤佔掉的高度。畫布座標維持不變，只依這個高度重算中心與比例。
+    var reservedBottom: CGFloat
+    /// 鍵盤動畫進行中不改繪製基準，避免寬高跟著動畫重排。
+    var referenceLocked: Bool
+    /// 鍵盤收合時的適配比例。縮小與復原都相對這張完整圖做中心縮放，避免重排寬高。
+    @State private var referenceFit: CGFloat = 0
+
+    public struct FitPlacement: Equatable {
+        public var paintFit: CGFloat
+        public var scale: CGFloat
+        public var center: CGPoint
+    }
+
+    /// 以穩定繪製比例產出視覺縮放與中心點。比例只有一個，中心是剩餘區域的中心。
+    public static func fitPlacement(
+        slotSize: CGSize,
+        canvasSize: CGSize,
+        reservedBottom: CGFloat,
+        referenceFit: CGFloat,
+        margin: CGFloat = 24
+    ) -> FitPlacement {
+        let reserved = max(0, reservedBottom)
+        let availableWidth = max(margin, slotSize.width)
+        let availableHeight = max(margin, slotSize.height - reserved)
+        let fit: CGFloat
+        if canvasSize.width > 0, canvasSize.height > 0 {
+            fit = min(
+                (availableWidth - margin) / canvasSize.width,
+                (availableHeight - margin) / canvasSize.height
+            )
+        } else {
+            fit = 0
+        }
+        let safeFit = max(0, fit)
+        let paintFit = referenceFit > 0 ? referenceFit : safeFit
+        let scale = paintFit > 0 ? safeFit / paintFit : 1
+        return FitPlacement(
+            paintFit: paintFit,
+            scale: scale,
+            center: CGPoint(x: slotSize.width / 2, y: availableHeight / 2)
+        )
+    }
 
     private var isCropping: Bool {
         if case .adjust(_, .photoCrop) = currentLevel {
@@ -68,11 +110,15 @@ public struct CanvasStageView: View {
     public init(
         session: EditSession,
         currentLevel: EditorBottomLevel,
-        isBottomPanelCollapsed: Binding<Bool>
+        isBottomPanelCollapsed: Binding<Bool>,
+        reservedBottom: CGFloat = 0,
+        referenceLocked: Bool = false
     ) {
         self.session = session
         self.currentLevel = currentLevel
         self._isBottomPanelCollapsed = isBottomPanelCollapsed
+        self.reservedBottom = reservedBottom
+        self.referenceLocked = referenceLocked
     }
 
     // MARK: - 相容建構子 (供 UIWorkflowTests 使用)
@@ -112,12 +158,18 @@ public struct CanvasStageView: View {
             let canvasH = CGFloat(scene.canvasSize.height)
 
             if canvasW > 0, canvasH > 0 {
-                let scaleFactor = min(
-                    (geo.size.width - 24) / canvasW,
-                    (geo.size.height - 24) / canvasH
+                let canvasSize = CGSize(width: canvasW, height: canvasH)
+                let placement = Self.fitPlacement(
+                    slotSize: geo.size,
+                    canvasSize: canvasSize,
+                    reservedBottom: reservedBottom,
+                    referenceFit: referenceFit
                 )
-                let displayW = canvasW * scaleFactor
-                let displayH = canvasH * scaleFactor
+                let paintFit = placement.paintFit
+                let paintW = canvasW * paintFit
+                let paintH = canvasH * paintFit
+                let centeredScale = placement.scale
+                let visualFit = paintFit * centeredScale
 
                 ZStack {
                     // 背景點擊與手勢區域：支援雙指縮放整體畫框檢視、單擊收合底部、雙擊重設畫布縮放
@@ -138,14 +190,13 @@ public struct CanvasStageView: View {
                             }
                         }
 
-                    // 實體畫布容器 (支援整體縮小檢視與半透明溢出裁切指示)
-                    ZStack(alignment: .topLeading) {
-                        // 1. 調整裁切時：超出畫框的部分呈現 35% 半透明（向外延伸，不被裁切遮蔽，能看清超出多少）
+                    // 以完整尺寸繪製，再用中心縮放進出，避免寬高動畫從左上角展開。
+                    ZStack(alignment: .center) {
                         if isCropping, let photo {
-                            let imgW = scene.imageRect.width * scaleFactor
-                            let imgH = scene.imageRect.height * scaleFactor
-                            let imgX = scene.imageRect.origin.x * scaleFactor
-                            let imgY = scene.imageRect.origin.y * scaleFactor
+                            let imgW = scene.imageRect.width * paintFit
+                            let imgH = scene.imageRect.height * paintFit
+                            let imgX = scene.imageRect.origin.x * paintFit
+                            let imgY = scene.imageRect.origin.y * paintFit
 
                             Image(decorative: photo, scale: 1.0)
                                 .resizable()
@@ -155,29 +206,27 @@ public struct CanvasStageView: View {
                                 .allowsHitTesting(false)
                         }
 
-                        // 2. 畫布主體 (裁切框內的 100% 正向相片與邊框)
                         Canvas { ctx, size in
                             ctx.withCGContext { cgContext in
                                 FramePainter.paint(
                                     scene: scene,
                                     photo: photo,
                                     into: cgContext,
-                                    scale: scaleFactor,
+                                    scale: paintFit,
                                     drawGuides: true,
                                     dimmedOverflow: false
                                 )
                             }
                         }
-                        .frame(width: displayW, height: displayH)
+                        .frame(width: paintW, height: paintH)
                         .clipShape(Rectangle())
                         .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
 
-                        // 3. 調整裁切時：畫框邊界指示虛線（醒目白色複合結構）
                         if isCropping {
-                            let cropW = CGFloat(scene.display.width) * scaleFactor
-                            let cropH = CGFloat(scene.display.height) * scaleFactor
-                            let cropX = CGFloat(scene.display.x) * scaleFactor
-                            let cropY = CGFloat(scene.display.y) * scaleFactor
+                            let cropW = CGFloat(scene.display.width) * paintFit
+                            let cropH = CGFloat(scene.display.height) * paintFit
+                            let cropX = CGFloat(scene.display.x) * paintFit
+                            let cropY = CGFloat(scene.display.y) * paintFit
 
                             RoundedRectangle(cornerRadius: 0)
                                 .strokeBorder(
@@ -189,8 +238,13 @@ public struct CanvasStageView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .frame(width: displayW, height: displayH)
-                    // 雙擊畫框內部復原裁切
+                    .frame(width: paintW, height: paintH)
+                    .compositingGroup()
+                    .scaleEffect(centeredScale, anchor: .center)
+                    .offset(
+                        x: placement.center.x - geo.size.width / 2,
+                        y: placement.center.y - geo.size.height / 2
+                    )
                     .onTapGesture(count: 2) {
                         if isCropping, let id = session.selectedPhotoID {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
@@ -205,19 +259,39 @@ public struct CanvasStageView: View {
                             }
                         }
                     }
-                    // 手勢只在調整層 D 生效 (E21: 裁切平移、縮放、邊寬與間距調整)
-                    .simultaneousGesture(cropDragGesture(scene: scene, scaleFactor: scaleFactor))
+                    .simultaneousGesture(cropDragGesture(scene: scene, scaleFactor: visualFit))
                     .simultaneousGesture(cropPinchGesture(scene: scene))
                     .simultaneousGesture(borderDragGesture(scene: scene))
                     .simultaneousGesture(infoDragGesture(scene: scene))
-                    .scaleEffect(stageZoomScale)
+                    .scaleEffect(stageZoomScale, anchor: .center)
                     .offset(stageZoomOffset)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .onAppear {
+                    captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
+                .onChange(of: reservedBottom) { _, _ in
+                    captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
+                .onChange(of: geo.size) { _, _ in
+                    captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
             } else {
                 Color.clear
             }
         }
+    }
+
+    private func captureReferenceIfNeeded(slotSize: CGSize, canvasSize: CGSize) {
+        guard referenceFit == 0, !referenceLocked else { return }
+        let unlocked = Self.fitPlacement(
+            slotSize: slotSize,
+            canvasSize: canvasSize,
+            reservedBottom: reservedBottom,
+            referenceFit: 0
+        )
+        guard unlocked.paintFit > 0 else { return }
+        referenceFit = unlocked.paintFit
     }
 
     private var currentPhotoCGImage: CGImage? {

@@ -233,6 +233,45 @@ struct UIWorkflowTests {
         #expect(showDistance == true)
     }
 
+    @Test func canvasShrinksUniformlyAroundTheRemainingCenter() {
+        let canvas = CGSize(width: 1000, height: 1250)
+        let slot = CGSize(width: 390, height: 500)
+        let resting = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: canvas,
+            reservedBottom: 0,
+            referenceFit: 0
+        )
+        let shrunk = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: canvas,
+            reservedBottom: 220,
+            referenceFit: resting.paintFit
+        )
+        let visualWidth = canvas.width * shrunk.paintFit * shrunk.scale
+        let visualHeight = canvas.height * shrunk.paintFit * shrunk.scale
+
+        #expect(resting.scale == 1)
+        #expect(resting.center == CGPoint(x: slot.width / 2, y: slot.height / 2))
+        #expect(shrunk.paintFit == resting.paintFit)
+        #expect(shrunk.scale < 1)
+        #expect(shrunk.scale > 0)
+        #expect(abs((visualWidth / visualHeight) - (canvas.width / canvas.height)) < 0.001)
+        #expect(visualWidth <= slot.width - 24 + 0.01)
+        #expect(visualHeight <= slot.height - 220 - 24 + 0.01)
+        #expect(shrunk.center == CGPoint(x: slot.width / 2, y: (slot.height - 220) / 2))
+
+        let restored = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: canvas,
+            reservedBottom: 0,
+            referenceFit: resting.paintFit
+        )
+        #expect(restored.scale == 1)
+        #expect(restored.center == resting.center)
+        #expect(restored.paintFit == resting.paintFit)
+    }
+
     @Test func testArtworkSelectionState() {
         var state = ArtworkSelectionState()
         let id1 = UUID()

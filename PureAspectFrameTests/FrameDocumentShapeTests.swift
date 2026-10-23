@@ -9,7 +9,7 @@ struct FrameDocumentShapeTests {
             lensOverride: LensOverride(lensName: "Noctilux", focalLengthMillimeters: 50)
         )
         let labels = Set(Mirror(reflecting: document).children.compactMap(\.label))
-        #expect(labels == ["layers", "background", "signatureText", "lensOverride"])
+        #expect(labels == ["layers", "background", "signatureText", "signatureImagePNG", "lensOverride"])
         #expect(FrameDocument.schemaVersion == 3)
 
         let data = try JSONEncoder().encode(document)

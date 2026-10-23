@@ -1,6 +1,75 @@
 import SwiftUI
 import SwiftData
 
+private struct EditorBottomChromeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// 把鍵盤通知裡的曲線原值放進 UIView 動畫選項。系統鍵盤用的是未公開的曲線 7，要原樣左移 16 位才跟按鍵同一段。
+enum KeyboardMotion {
+    static func animationOptions(curveRaw: Int) -> UInt {
+        UInt(bitPattern: curveRaw) << 16
+    }
+}
+
+#if canImport(UIKit)
+/// 用鍵盤通知的時間與曲線去推一根看不見的尺，編輯欄每幀跟著這根尺，不再另起一段比較慢的動畫。
+final class KeyboardOverlapDriver: NSObject {
+    var onOverlap: ((CGFloat) -> Void)?
+    private let probe = UIView(frame: CGRect(x: -4, y: 0, width: 1, height: 0))
+    private var link: CADisplayLink?
+    private var target: CGFloat = 0
+
+    func follow(overlap: CGFloat, duration: Double, curveRaw: Int) {
+        attachProbeIfNeeded()
+        link?.invalidate()
+        link = nil
+        let presented = probe.layer.presentation()?.frame.height ?? probe.frame.height
+        probe.frame = CGRect(x: -4, y: 0, width: 1, height: presented)
+        target = overlap
+        guard duration > 0.001 else {
+            probe.frame.size.height = overlap
+            onOverlap?(overlap)
+            return
+        }
+        let options = UIView.AnimationOptions(rawValue: KeyboardMotion.animationOptions(curveRaw: curveRaw))
+            .union(.beginFromCurrentState)
+        UIView.animate(withDuration: duration, delay: 0, options: options, animations: {
+            self.probe.frame.size.height = overlap
+        }, completion: { _ in
+            self.link?.invalidate()
+            self.link = nil
+            self.onOverlap?(overlap)
+        })
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    private func attachProbeIfNeeded() {
+        guard probe.superview == nil else { return }
+        probe.isUserInteractionEnabled = false
+        probe.alpha = 0
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+        window?.addSubview(probe)
+    }
+
+    @objc private func tick() {
+        let height = probe.layer.presentation()?.frame.height ?? target
+        onOverlap?(height)
+    }
+}
+#endif
+
 /// 編輯器核心視圖 (E18, E19, E20, E21, E22, E23, §16.10, §16.11)
 /// 採用四層底部導覽 (A 基礎控制、B 工具、C 工具選項、D 選項調整)
 /// 頂部左漢堡 (預覽、導出、模板、離開) 與還原/重做、右圖層鈕
@@ -11,6 +80,19 @@ public struct EditorView: View {
     /// 畫布只吃剩餘空間。底部面板優先保住自己的高度，資訊列變高時面板跟著變高。
     public static let canvasLayoutPriority: Double = 0
     public static let bottomPanelLayoutPriority: Double = 1
+    /// 鍵盤收起鈕與按鍵之間的空隙。輸入列用這個距離貼在鍵盤上方。
+    public static let keyboardDismissGap: CGFloat = 8
+
+    /// 鍵盤從螢幕底往上佔的高度。收起時為 0。
+    public static func keyboardOverlap(screenMaxY: CGFloat, keyboardMinY: CGFloat) -> CGFloat {
+        max(0, screenMaxY - keyboardMinY)
+    }
+
+    /// 內容底緣貼在鍵盤上方，再留一段空隙。
+    public static func keyboardContentInset(overlap: CGFloat) -> CGFloat {
+        guard overlap > 0 else { return 0 }
+        return overlap + keyboardDismissGap
+    }
 
     @State public var session: EditSession
     @State private var currentLevel: EditorBottomLevel = .basic
@@ -24,6 +106,11 @@ public struct EditorView: View {
     @State private var showingLeaveConfirmation: Bool = false
     @State private var exportItems: [Any] = []
     @State private var isExporting: Bool = false
+    @State private var keyboardOverlap: CGFloat = 0
+    #if canImport(UIKit)
+    @State private var keyboardFollow = KeyboardOverlapDriver()
+    #endif
+    @State private var bottomChromeHeight: CGFloat = 0
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -78,6 +165,8 @@ public struct EditorView: View {
         GeometryReader { rootGeo in
             let safeTop = max(rootGeo.safeAreaInsets.top, 54.0)
             let safeBottom = max(rootGeo.safeAreaInsets.bottom, 20.0)
+            let keyboardInset = Self.keyboardContentInset(overlap: keyboardOverlap)
+            let bottomPadding = max(keyboardInset, safeBottom)
 
             ZStack {
                 // 背景色 (深色/淺色自適應)
@@ -87,54 +176,60 @@ public struct EditorView: View {
                 VStack(spacing: 0) {
                     // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕，避開 Safe Area / Status Bar / 瀏海)
                     topNavigationBar(safeTop: safeTop)
-
-                    // 2. 主畫布舞台視圖 (L10, E21: 手勢隔離，點空白收合)
-                    CanvasStageView(
-                        session: session,
-                        currentLevel: currentLevel,
-                        isBottomPanelCollapsed: $isBottomPanelCollapsed
-                    )
-                    .layoutPriority(Self.canvasLayoutPriority)
-
-                    // 3. 多圖底片列 (Filmstrip: 位於底部面板上方)
-                    if !isBottomPanelCollapsed {
-                        EditorFilmstripView(session: session)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 6)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-
-                    // 4. 底部導覽面板 (四層結構 A, B, C, D，避開 Home Indicator)
-                    // 高度跟內容走，不讓畫布把資訊列擠出玻璃框。
-                    if !isBottomPanelCollapsed {
-                        EditorBottomBar(
-                            session: session,
-                            currentLevel: $currentLevel
-                        )
                         .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(Self.bottomPanelLayoutPriority)
-                        .padding(.bottom, safeBottom)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        // 收合把手
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                isBottomPanelCollapsed = false
+                        .layoutPriority(2)
+
+                    // 畫布座標固定。編輯欄疊在下方，鍵盤只推高欄位，圖片繞剩餘區域中心縮放。
+                    ZStack(alignment: .bottom) {
+                        CanvasStageView(
+                            session: session,
+                            currentLevel: currentLevel,
+                            isBottomPanelCollapsed: $isBottomPanelCollapsed,
+                            reservedBottom: bottomChromeHeight + bottomPadding,
+                            referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        bottomChrome
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: EditorBottomChromeHeightKey.self,
+                                        value: proxy.size.height
+                                    )
+                                }
                             }
-                        } label: {
-                            Image(systemName: "chevron.compact.up")
-                                .font(.system(size: 24, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 32)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, safeBottom)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .padding(.bottom, bottomPadding)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
+                    guard abs(height - bottomChromeHeight) > 0.5 else { return }
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        bottomChromeHeight = height
                     }
                 }
             }
             .ignoresSafeArea()
+            #if canImport(UIKit)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let overlap = Self.keyboardOverlap(
+                    screenMaxY: UIScreen.main.bounds.maxY,
+                    keyboardMinY: frame.minY
+                )
+                let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+                let curveRaw = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 7
+                keyboardFollow.onOverlap = { keyboardOverlap = $0 }
+                keyboardFollow.follow(overlap: overlap, duration: duration, curveRaw: curveRaw)
+            }
+            #endif
         }
+        .ignoresSafeArea()
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             if session.activeDraft == nil {
@@ -191,6 +286,37 @@ public struct EditorView: View {
                 dismiss()
             }
             Button("繼續編輯", role: .cancel) { }
+        }
+    }
+
+    private var bottomChrome: some View {
+        VStack(spacing: 0) {
+            if !isBottomPanelCollapsed {
+                EditorFilmstripView(session: session)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                EditorBottomBar(
+                    session: session,
+                    currentLevel: $currentLevel
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        isBottomPanelCollapsed = false
+                    }
+                } label: {
+                    Image(systemName: "chevron.compact.up")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 

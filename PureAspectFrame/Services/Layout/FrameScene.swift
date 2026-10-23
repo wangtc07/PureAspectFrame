@@ -50,6 +50,8 @@ public nonisolated struct InfoFrame: Equatable, Sendable {
     public var placedSize: CGSize
     public var renderedTexts: [String]
     public var textColor: RGBColor
+    /// 有透明簽名圖時，畫在這個矩形裡。
+    public var signatureImageRect: CGRect?
 
     public init(
         slot: InfoSlot,
@@ -60,7 +62,8 @@ public nonisolated struct InfoFrame: Equatable, Sendable {
         unrotatedSize: CGSize,
         placedSize: CGSize,
         renderedTexts: [String] = [],
-        textColor: RGBColor = .init(red: 0.5, green: 0.5, blue: 0.5)
+        textColor: RGBColor = .init(red: 0.5, green: 0.5, blue: 0.5),
+        signatureImageRect: CGRect? = nil
     ) {
         self.slot = slot
         self.barTop = barTop
@@ -71,6 +74,7 @@ public nonisolated struct InfoFrame: Equatable, Sendable {
         self.placedSize = placedSize
         self.renderedTexts = renderedTexts
         self.textColor = textColor
+        self.signatureImageRect = signatureImageRect
     }
 }
 
@@ -97,6 +101,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
     public var fileGap: Int
     public var frostRadiusPixels: Int
     public var backgroundColor: RGBColor
+    public var signatureImagePNG: Data?
     public var exif: ExifMetadata?
 
     public init(
@@ -168,6 +173,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             frostRadiusPixels = 0
         }
         backgroundColor = document.background.color
+        signatureImagePNG = document.signatureImagePNG
     }
 
     public init(
@@ -657,16 +663,19 @@ private nonisolated func makeInfoFrames(
             }
             renderedStrings.append(parts.joined(separator: "  |  "))
         }
-        let lengths = bar.regions.map { textLength($0, signature: document.signatureText) }
+        let lengths = bar.regions.map {
+            textLength($0, signature: document.signatureText, signatureImage: document.signatureImagePNG != nil)
+        }
 
         let natural = Double(lengths.reduce(0, +)) * 0.5 * font
         let shrink = natural > spanLength && natural > 0 ? max(0.35, spanLength / natural) : 1
         let textHeight = font * shrink
         var rects: [CGRect] = []
+        var signatureImageRect: CGRect?
         for (region, length) in zip(bar.regions, lengths) where length > 0 {
             let along = Double(length) * 0.5 * font * shrink
             let start = aligned(region.alignment, spanStart: spanStart, spanLength: spanLength, item: along)
-            rects.append(textRect(
+            let rect = textRect(
                 slot: slot,
                 start: start,
                 along: along,
@@ -674,7 +683,12 @@ private nonisolated func makeInfoFrames(
                 spacing: spacing,
                 display: display,
                 canvas: canvas
-            ))
+            )
+            rects.append(rect)
+            if document.signatureImagePNG != nil,
+               region.bricks.contains(where: { if case .signature = $0 { return true }; return false }) {
+                signatureImageRect = rect
+            }
         }
         let unrotated = CGSize(width: natural * shrink, height: textHeight)
         let placed = vertical ? CGSize(width: textHeight, height: unrotated.width) : unrotated
@@ -688,7 +702,8 @@ private nonisolated func makeInfoFrames(
             unrotatedSize: unrotated,
             placedSize: placed,
             renderedTexts: renderedStrings,
-            textColor: slot.placementAnchor == .photo ? photoTextColor : frameTextColor
+            textColor: slot.placementAnchor == .photo ? photoTextColor : frameTextColor,
+            signatureImageRect: signatureImageRect
         )
     }
 }
@@ -702,13 +717,13 @@ private nonisolated func isVertical(_ slot: InfoSlot) -> Bool {
     }
 }
 
-private nonisolated func textLength(_ region: InfoRegion, signature: String) -> Int {
+private nonisolated func textLength(_ region: InfoRegion, signature: String, signatureImage: Bool) -> Int {
     region.bricks.reduce(0) { total, brick in
         switch brick {
         case .fixedText(let text):
             return total + text.count
         case .signature:
-            return total + signature.count
+            return total + (signatureImage ? 8 : signature.count)
         case .watermark:
             return total + 1
         case .logo:
