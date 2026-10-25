@@ -188,7 +188,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             unitCanvas: temp.unitCanvas,
             unitDisplay: temp.unitDisplay,
             splitCount: temp.slices.count,
-            gapPercent: Double(temp.fileGap),
+            gapPercent: splitGapPercent(in: document),
             photoPixelSize: photoPixelSize
         )
         self.init(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: pixels, exif: exif)
@@ -366,6 +366,11 @@ private nonisolated func largestUniformScale(
         }
     }
     return lo
+}
+
+private nonisolated func splitGapPercent(in document: FrameDocument) -> Double {
+    guard case .custom(let percent) = document.layers.split?.gap else { return 0 }
+    return percent.value
 }
 
 private nonisolated func resolvedLongEdge(unitCanvas: CGRect, pixels: ScenePixels, splitCount: Int = 1) -> Int {

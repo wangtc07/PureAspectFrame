@@ -9,16 +9,16 @@ struct FrameDocumentShapeTests {
             lensOverride: LensOverride(lensName: "Noctilux", focalLengthMillimeters: 50)
         )
         let labels = Set(Mirror(reflecting: document).children.compactMap(\.label))
-        #expect(labels == ["layers", "background", "signatureText", "signatureImagePNG", "lensOverride"])
+        #expect(labels == ["layers", "background", "signatureText", "signatureImagePNG", "lensOverride", "output"])
         #expect(FrameDocument.schemaVersion == 3)
 
         let data = try JSONEncoder().encode(document)
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(object.keys) == ["layers", "background", "signatureText", "lensOverride"])
+        #expect(Set(object.keys) == ["layers", "background", "signatureText", "lensOverride", "output"])
 
         let empty = try JSONEncoder().encode(FrameDocument())
         let emptyObject = try #require(JSONSerialization.jsonObject(with: empty) as? [String: Any])
-        #expect(Set(emptyObject.keys) == ["layers", "background", "signatureText", "lensOverride"])
+        #expect(Set(emptyObject.keys) == ["layers", "background", "signatureText", "lensOverride", "output"])
         #expect(emptyObject["lensOverride"] is NSNull)
     }
 

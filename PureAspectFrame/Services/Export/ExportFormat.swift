@@ -23,7 +23,7 @@ public nonisolated enum ExportFormat: String, CaseIterable, Codable, Sendable {
                 if gapPercent > 0 {
                     let gapFrac = Double(splitCount - 1) * (gapPercent / 100.0)
                     if gapFrac < 1.0 {
-                        longEdge = max(totalSliceWidth, Int(Double(totalSliceWidth) / (1.0 - gapFrac)))
+                        longEdge = max(totalSliceWidth, Int((Double(totalSliceWidth) / (1.0 - gapFrac)).rounded()))
                     } else {
                         longEdge = totalSliceWidth
                     }
@@ -70,7 +70,7 @@ public nonisolated enum ExportFormat: String, CaseIterable, Codable, Sendable {
             unitCanvas: scene.unitCanvas,
             unitDisplay: scene.unitDisplay,
             splitCount: scene.slices.count,
-            gapPercent: Double(scene.fileGap),
+            gapPercent: 0,
             photoPixelSize: photoPixelSize
         )
     }
