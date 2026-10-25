@@ -181,13 +181,19 @@ public struct EditorView: View {
 
                     // 畫布座標固定。編輯欄疊在下方，鍵盤只推高欄位，圖片繞剩餘區域中心縮放。
                     ZStack(alignment: .bottom) {
-                        CanvasStageView(
-                            session: session,
-                            currentLevel: currentLevel,
-                            isBottomPanelCollapsed: $isBottomPanelCollapsed,
-                            reservedBottom: bottomChromeHeight + bottomPadding,
-                            referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
-                        )
+                        Group {
+                            if session.displayedDocument.output.isAdded {
+                                OutputPreviewView(session: session)
+                            } else {
+                                CanvasStageView(
+                                    session: session,
+                                    currentLevel: currentLevel,
+                                    isBottomPanelCollapsed: $isBottomPanelCollapsed,
+                                    reservedBottom: bottomChromeHeight + bottomPadding,
+                                    referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
+                                )
+                            }
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         bottomChrome
@@ -249,6 +255,8 @@ public struct EditorView: View {
                     session.enter(.existing(ref))
                     currentLevel = .options(.existing(ref))
                 }
+            } onSelectOutput: {
+                currentLevel = .output
             }
         }
         .sheet(isPresented: $showingSNSPreview) {

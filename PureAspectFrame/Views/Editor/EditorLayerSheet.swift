@@ -6,16 +6,41 @@ import SwiftUI
 public struct EditorLayerSheet: View {
     @Bindable var session: EditSession
     var onSelectLayer: (LayerRef) -> Void
+    var onSelectOutput: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    public init(session: EditSession, onSelectLayer: @escaping (LayerRef) -> Void) {
+    public init(
+        session: EditSession,
+        onSelectLayer: @escaping (LayerRef) -> Void,
+        onSelectOutput: @escaping () -> Void = {}
+    ) {
         self.session = session
         self.onSelectLayer = onSelectLayer
+        self.onSelectOutput = onSelectOutput
     }
 
     public var body: some View {
         NavigationStack {
             List {
+                if session.displayedDocument.output.isAdded {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.arrow.up")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 28)
+                        Text("導出")
+                            .font(.body)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        dismiss()
+                        onSelectOutput()
+                    }
+                }
                 ForEach(session.displayedDocument.layers.ordered, id: \.self) { ref in
                     HStack(spacing: 12) {
                         Image(systemName: iconName(for: ref))

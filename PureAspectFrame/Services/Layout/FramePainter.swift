@@ -14,7 +14,8 @@ public nonisolated enum FramePainter {
         into context: CGContext,
         scale: CGFloat = 1,
         drawGuides: Bool = false,
-        dimmedOverflow: Bool = false
+        dimmedOverflow: Bool = false,
+        finishedPhoto: CGImage? = nil
     ) {
         context.saveGState()
         context.setAllowsAntialiasing(false)
@@ -33,7 +34,13 @@ public nonisolated enum FramePainter {
         context.setFillColor(fill(scene.backgroundColor, alpha: 1))
         context.fill(scene.canvasSize.cgRect)
 
-        if let photo {
+        if let finishedPhoto {
+            context.saveGState()
+            context.interpolationQuality = .none
+            context.clip(to: scene.display.cgRect)
+            drawPhoto(finishedPhoto, in: scene.display.cgRect, into: context)
+            context.restoreGState()
+        } else if let photo {
             if dimmedOverflow {
                 // 1. 照片調整時：超出的部分呈現半透明 (0.35 透明度)
                 context.saveGState()
