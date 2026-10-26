@@ -1,6 +1,26 @@
 import SwiftUI
 import PhotosUI
 
+/// 邊框寬度以 0.5 為一級，輸入的數字也收進這個級距。
+nonisolated enum BorderWidthStep {
+    static let range: ClosedRange<Double> = 0...40
+    static let step = 0.5
+
+    static func snapped(_ value: Double) -> Double {
+        let steps = (value / step).rounded()
+        let snapped = steps * step
+        return min(range.upperBound, max(range.lowerBound, snapped))
+    }
+
+    static func label(_ value: Double) -> String {
+        let snapped = snapped(value)
+        if abs(snapped.rounded() - snapped) < 0.001 {
+            return String(format: "%.0f", snapped)
+        }
+        return String(format: "%.1f", snapped)
+    }
+}
+
 /// 選項調整層 (D) 具體調整介面 (E19, E22, D4, D5)
 public struct EditorOptionAdjustViews: View {
     @Bindable var session: EditSession
@@ -8,7 +28,9 @@ public struct EditorOptionAdjustViews: View {
     var option: ActiveOption
     var onRetarget: (ToolTarget) -> Void
     @FocusState private var isSignatureFieldFocused: Bool
+    @FocusState private var isBorderWidthFocused: Bool
     @State private var signaturePickerItem: PhotosPickerItem?
+    @State private var borderWidthText = ""
 
     public init(
         session: EditSession,
@@ -266,32 +288,86 @@ public struct EditorOptionAdjustViews: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(Int(perSide.top.value))%")
+                    TextField("寬度", text: $borderWidthText)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
                         .font(.footnote.monospacedDigit())
+                        .frame(width: 56)
+                        .focused($isBorderWidthFocused)
+                        .onSubmit(commitBorderWidthText)
+                        .toolbar {
+                            ToolbarItemGroup(placement: .keyboard) {
+                                if isBorderWidthFocused {
+                                    Spacer()
+                                    Button(action: commitBorderWidthText) {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 15, weight: .bold))
+                                    }
+                                    .accessibilityLabel("完成輸入")
+                                }
+                            }
+                        }
+                    Text("%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
                 Slider(
                     value: Binding(
                         get: { perSide.top.value },
                         set: { newVal in
-                            session.edit { snapshot in
-                                let p = Percent(newVal)
-                                switch ring.sizing {
-                                case .equal:
-                                    try? snapshot.document.layers.setSizing(.equal(p), on: id)
-                                case .perSide:
-                                    try? snapshot.document.layers.setSizing(.perSide(EdgeValues(top: p, bottom: p, left: p, right: p)), on: id)
-                                case .ratio(var r):
-                                    r.minimum = EdgeValues(top: p, bottom: p, left: p, right: p)
-                                    try? snapshot.document.layers.setSizing(.ratio(r), on: id)
-                                }
-                            }
+                            applyBorderWidth(BorderWidthStep.snapped(newVal), id: id)
                         }
                     ),
-                    in: 0...40,
-                    step: 1
+                    in: BorderWidthStep.range,
+                    step: BorderWidthStep.step
                 )
+                .onAppear {
+                    guard !isBorderWidthFocused else { return }
+                    borderWidthText = BorderWidthStep.label(perSide.top.value)
+                }
+                .onChange(of: perSide.top.value) { _, newValue in
+                    guard !isBorderWidthFocused else { return }
+                    borderWidthText = BorderWidthStep.label(newValue)
+                }
+                .onChange(of: isBorderWidthFocused) { _, focused in
+                    if !focused { commitBorderWidthText() }
+                }
             }
         )
+    }
+
+    private func commitBorderWidthText() {
+        guard let id = currentBorderID,
+              let ring = session.displayedDocument.layers.border(id) else { return }
+        let normalized = borderWidthText.replacingOccurrences(of: ",", with: ".")
+        guard let number = Double(normalized) else {
+            borderWidthText = BorderWidthStep.label(ring.sizing.convertedToPerSide().top.value)
+            isBorderWidthFocused = false
+            return
+        }
+        let snapped = BorderWidthStep.snapped(number)
+        applyBorderWidth(snapped, id: id)
+        borderWidthText = BorderWidthStep.label(snapped)
+        isBorderWidthFocused = false
+    }
+
+    private func applyBorderWidth(_ value: Double, id: BorderRing.ID) {
+        let percent = Percent(BorderWidthStep.snapped(value))
+        session.edit { snapshot in
+            guard let ring = snapshot.document.layers.border(id) else { return }
+            switch ring.sizing {
+            case .equal:
+                try? snapshot.document.layers.setSizing(.equal(percent), on: id)
+            case .perSide:
+                try? snapshot.document.layers.setSizing(
+                    .perSide(EdgeValues(top: percent, bottom: percent, left: percent, right: percent)),
+                    on: id
+                )
+            case .ratio(var ratio):
+                ratio.minimum = EdgeValues(top: percent, bottom: percent, left: percent, right: percent)
+                try? snapshot.document.layers.setSizing(.ratio(ratio), on: id)
+            }
+        }
     }
 
     private var borderColorView: some View {

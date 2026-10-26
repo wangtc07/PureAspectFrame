@@ -107,7 +107,7 @@ public struct EditorLayerSheet: View {
             if let ring = session.displayedDocument.layers.border(id) {
                 switch ring.sizing {
                 case .equal(let p):
-                    return "邊框 (等距 \(Int(p.value))%)"
+                    return "邊框 (等距 \(BorderWidthStep.label(p.value))%)"
                 case .perSide:
                     return "邊框 (逐邊)"
                 case .ratio(let r):

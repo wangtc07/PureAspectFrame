@@ -4,6 +4,16 @@ import Testing
 @testable import PureAspectFrame
 
 struct OutputSettingsTests {
+    @Test func borderWidthSnapsToHalfSteps() {
+        #expect(BorderWidthStep.snapped(5.2) == 5)
+        #expect(BorderWidthStep.snapped(5.3) == 5.5)
+        #expect(BorderWidthStep.snapped(5.5) == 5.5)
+        #expect(BorderWidthStep.snapped(40.4) == 40)
+        #expect(BorderWidthStep.snapped(-1) == 0)
+        #expect(BorderWidthStep.label(5) == "5")
+        #expect(BorderWidthStep.label(5.5) == "5.5")
+    }
+
     @Test func oldFilmGrainJsonDefaultsTheZoneSliders() throws {
         let json = #"{"isOn":true,"strength":40,"size":20}"#.data(using: .utf8)!
         let settings = try JSONDecoder().decode(FilmGrainSettings.self, from: json)
