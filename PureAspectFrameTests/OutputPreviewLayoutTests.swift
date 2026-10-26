@@ -85,4 +85,29 @@ struct OutputPreviewLayoutTests {
 
         #expect(offset == CGSize(width: 200, height: -200))
     }
+
+    @Test func calculatingLabelSitsBetweenTheScreenTopAndTheTool() {
+        let screen = CGSize(width: 390, height: 844)
+        let reservedBottom: CGFloat = 320
+        let center = OutputPreviewLayout.calculatingCenter(
+            screen: screen,
+            reservedBottom: reservedBottom
+        )
+
+        #expect(center.x == 195)
+        #expect(center.y == 262)
+        #expect(center.y == (screen.height - reservedBottom) / 2)
+        #expect(center.y < screen.height / 2)
+    }
+
+    @Test func calculatingVeilCoversTheWholeScreen() {
+        let screen = CGSize(width: 390, height: 844)
+        let rect = OutputPreviewLayout.calculatingVeilRect(screen: screen)
+
+        #expect(rect.minY == 0)
+        #expect(rect.minX == 0)
+        #expect(rect.width == screen.width)
+        #expect(rect.height == screen.height)
+        #expect(OutputPreviewLayout.calculatingVeilOpacity == 0.7)
+    }
 }

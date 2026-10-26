@@ -82,6 +82,14 @@ public struct EditorView: View {
     public static let bottomPanelLayoutPriority: Double = 1
     /// 鍵盤收起鈕與按鍵之間的空隙。輸入列用這個距離貼在鍵盤上方。
     public static let keyboardDismissGap: CGFloat = 8
+    /// 頂部按鈕上方多留的空隙，含在頂欄高度裡。
+    public static let topBarExtraTopPadding: CGFloat = 4
+    public static let topBarBottomPadding: CGFloat = 6
+
+    /// 頂欄佔掉的高度。預覽從這裡下面開始，霧玻璃要再往上補滿。
+    public static func topChromeHeight(safeTop: CGFloat) -> CGFloat {
+        safeTop + topBarExtraTopPadding + ChromeMetrics.circle + topBarBottomPadding
+    }
 
     /// 鍵盤從螢幕底往上佔的高度。收起時為 0。
     public static func keyboardOverlap(screenMaxY: CGFloat, keyboardMinY: CGFloat) -> CGFloat {
@@ -111,6 +119,7 @@ public struct EditorView: View {
     @State private var keyboardFollow = KeyboardOverlapDriver()
     #endif
     @State private var bottomChromeHeight: CGFloat = 0
+    @State private var outputIsCalculating = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -167,17 +176,19 @@ public struct EditorView: View {
             let safeBottom = max(rootGeo.safeAreaInsets.bottom, 20.0)
             let keyboardInset = Self.keyboardContentInset(overlap: keyboardOverlap)
             let bottomPadding = max(keyboardInset, safeBottom)
+            let topExtension = Self.topChromeHeight(safeTop: safeTop)
 
-            ZStack {
+            ZStack(alignment: .top) {
                 // 背景色 (深色/淺色自適應)
                 Color(uiColor: .systemBackground)
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // 1. 頂部操作列 (E18: 左上漢堡與還原重做，右上圖層鈕，避開 Safe Area / Status Bar / 瀏海)
-                    topNavigationBar(safeTop: safeTop)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(2)
+                    // 頂欄改畫在最上面一層。這裡先空出同樣高度，照片與畫布的座標跟以前一樣。
+                    Color.clear
+                        .frame(height: topExtension)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
 
                     // 畫布座標固定。編輯欄疊在下方，鍵盤只推高欄位，圖片繞剩餘區域中心縮放。
                     ZStack(alignment: .bottom) {
@@ -185,7 +196,8 @@ public struct EditorView: View {
                             if session.displayedDocument.output.isAdded {
                                 OutputPreviewView(
                                     session: session,
-                                    reservedBottom: bottomChromeHeight + bottomPadding
+                                    reservedBottom: bottomChromeHeight + bottomPadding,
+                                    showsCalculatingVeil: $outputIsCalculating
                                 )
                             } else {
                                 CanvasStageView(
@@ -198,32 +210,53 @@ public struct EditorView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        bottomChrome
-                            .fixedSize(horizontal: false, vertical: true)
-                            .background {
-                                GeometryReader { proxy in
-                                    Color.clear.preference(
-                                        key: EditorBottomChromeHeightKey.self,
-                                        value: proxy.size.height
-                                    )
-                                }
-                            }
-                            .padding(.bottom, bottomPadding)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
-                    guard abs(height - bottomChromeHeight) > 0.5 else { return }
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        bottomChromeHeight = height
-                    }
+                .zIndex(0)
+
+                if session.displayedDocument.output.isAdded, outputIsCalculating {
+                    OutputCalculatingVeil(
+                        screen: rootGeo.size,
+                        reservedBottom: bottomChromeHeight + bottomPadding
+                    )
+                    .zIndex(1)
                 }
+
+                // 按鈕與調整區畫在霧玻璃上面。中間空位不接點擊，手勢還是落到照片上。
+                VStack(spacing: 0) {
+                    topNavigationBar(safeTop: safeTop)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(2)
+
+                    Spacer(minLength: 0)
+                        .allowsHitTesting(false)
+
+                    bottomChrome
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: EditorBottomChromeHeightKey.self,
+                                    value: proxy.size.height
+                                )
+                            }
+                        }
+                        .padding(.bottom, bottomPadding)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .zIndex(2)
             }
             .ignoresSafeArea()
+            .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
+                guard abs(height - bottomChromeHeight) > 0.5 else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    bottomChromeHeight = height
+                }
+            }
             #if canImport(UIKit)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
@@ -371,7 +404,7 @@ public struct EditorView: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 17, weight: .semibold))
             }
-            .liquidGlassCircle(size: 44, ink: .primary)
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
 
             // 還原按鈕 (草稿中停用)
             Button {
@@ -380,7 +413,7 @@ public struct EditorView: View {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 15, weight: .semibold))
             }
-            .liquidGlassCircle(size: 44, ink: session.canUndo ? .primary : .secondary)
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canUndo ? .primary : .secondary)
             .disabled(!session.canUndo)
 
             // 重做按鈕 (草稿中停用)
@@ -390,7 +423,7 @@ public struct EditorView: View {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 15, weight: .semibold))
             }
-            .liquidGlassCircle(size: 44, ink: session.canRedo ? .primary : .secondary)
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canRedo ? .primary : .secondary)
             .disabled(!session.canRedo)
 
             Spacer()
@@ -402,11 +435,11 @@ public struct EditorView: View {
                 Image(systemName: "square.3.layers.3d")
                     .font(.system(size: 17, weight: .semibold))
             }
-            .liquidGlassCircle(size: 44, ink: .primary)
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
         }
         .padding(.horizontal, 16)
-        .padding(.top, safeTop + 4)
-        .padding(.bottom, 6)
+        .padding(.top, safeTop + Self.topBarExtraTopPadding)
+        .padding(.bottom, Self.topBarBottomPadding)
     }
 
     // MARK: - 匯出與分享

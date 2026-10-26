@@ -79,11 +79,58 @@ enum OutputPreviewLayout {
             height: min(limitY, max(-limitY, proposed.height))
         )
     }
+
+    /// 計算中的霧玻璃。從螢幕最上方鋪到最下方，約七成，底下的成品還看得到。
+    static let calculatingVeilOpacity: CGFloat = 0.7
+
+    static func calculatingVeilRect(screen: CGSize) -> CGRect {
+        CGRect(origin: .zero, size: screen)
+    }
+
+    /// 「正在計算」的中心：螢幕頂與調整區頂的正中。
+    static func calculatingCenter(screen: CGSize, reservedBottom: CGFloat) -> CGPoint {
+        let panelTop = max(0, screen.height - max(0, reservedBottom))
+        return CGPoint(x: screen.width / 2, y: panelTop / 2)
+    }
+}
+
+/// 算輸出時鋪滿整張螢幕的霧玻璃。提示放在調整區上方的正中，玻璃一直蓋到螢幕頂。
+struct OutputCalculatingVeil: View {
+    var screen: CGSize
+    var reservedBottom: CGFloat
+
+    var body: some View {
+        let rect = OutputPreviewLayout.calculatingVeilRect(screen: screen)
+        let center = OutputPreviewLayout.calculatingCenter(
+            screen: screen,
+            reservedBottom: reservedBottom
+        )
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+                .opacity(OutputPreviewLayout.calculatingVeilOpacity)
+            ProgressView("正在計算")
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .background(
+                    .ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .position(center)
+        }
+        .frame(width: rect.width, height: rect.height, alignment: .top)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在計算")
+    }
 }
 
 struct OutputPreviewView: View {
     var session: EditSession
     var reservedBottom: CGFloat = 0
+    @Binding var showsCalculatingVeil: Bool
     @Environment(\.displayScale) private var displayScale
     @State private var images: [CGImage] = []
     @State private var scale: CGFloat = 1
@@ -93,7 +140,6 @@ struct OutputPreviewView: View {
     /// 這次拖移開始時的位置。放大結束時不改它，避免兩指一起動把畫面拉回原點。
     @State private var dragOrigin: CGSize?
     @State private var renderTask: Task<Void, Never>?
-    @State private var isCalculating = false
     @State private var tapCount = 0
     @State private var tapTask: Task<Void, Never>?
 
@@ -123,22 +169,11 @@ struct OutputPreviewView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
-            .overlay {
-                if isCalculating, !images.isEmpty {
-                    ZStack {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                        ProgressView("正在計算")
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 14)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityLabel("正在計算")
-                }
-            }
         }
         .onAppear(perform: schedule)
+        .onDisappear {
+            showsCalculatingVeil = false
+        }
         .onChange(of: session.displayedDocument) { _, _ in schedule() }
         .onChange(of: session.selectedPhotoID) { _, _ in schedule() }
         .onChange(of: cropToken) { _, _ in schedule() }
@@ -294,7 +329,7 @@ struct OutputPreviewView: View {
             crop: crop,
             exif: exif
         )
-        isCalculating = !unchanged
+        showsCalculatingVeil = !unchanged && !images.isEmpty
         renderTask = Task {
             if !unchanged {
                 try? await Task.sleep(nanoseconds: 350_000_000)
@@ -308,7 +343,7 @@ struct OutputPreviewView: View {
             )
             guard !Task.isCancelled else { return }
             images = slices
-            isCalculating = false
+            showsCalculatingVeil = false
         }
     }
 
