@@ -1,5 +1,12 @@
 import SwiftUI
 
+private struct OutputControlsHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 編輯器底部導覽面板 (E18, E19, E22, §16.10, §16.11)
 /// 四層結構：A 基礎控制、B 工具、C 工具選項、D 選項調整。C 與 D 同高。
 public struct EditorBottomBar: View {
@@ -7,6 +14,8 @@ public struct EditorBottomBar: View {
     @Binding var currentLevel: EditorBottomLevel
     @Namespace private var barNamespace
     @State private var outputCheckpoint: OutputSettings?
+    /// 沒有膠片顆粒滑桿時，調整區上半部的高度。滑桿打開後卡片維持這個高度。
+    @State private var outputControlsHeight: CGFloat = 0
 
     public init(session: EditSession, currentLevel: Binding<EditorBottomLevel>) {
         self.session = session
@@ -155,6 +164,52 @@ public struct EditorBottomBar: View {
     }
 
     private var outputSettingsView: some View {
+        let grainOn = session.displayedDocument.output.filmGrain.isOn
+        let showScroll = grainOn && outputControlsHeight > 1
+        return VStack(spacing: 10) {
+            // 高度以沒有滑桿的內容為準。滑桿只在這段裡面上下滑，卡片不再變高，預覽也就不會跟著縮小。
+            ZStack(alignment: .top) {
+                outputSettingsControls(filmSliders: false)
+                    .opacity(showScroll ? 0 : 1)
+                    .allowsHitTesting(!showScroll)
+                    .accessibilityHidden(showScroll)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: OutputControlsHeightKey.self,
+                                value: proxy.size.height
+                            )
+                        }
+                    }
+
+                if showScroll {
+                    ScrollView(.vertical) {
+                        outputSettingsControls(filmSliders: true)
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                    .contentMargins(0, for: .scrollContent)
+                    .frame(height: outputControlsHeight)
+                }
+            }
+
+            outputConfirmRow
+        }
+        .onPreferenceChange(OutputControlsHeightKey.self) { height in
+            guard height > 1, abs(height - outputControlsHeight) > 0.5 else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                outputControlsHeight = height
+            }
+        }
+        .onAppear {
+            if outputCheckpoint == nil {
+                outputCheckpoint = session.displayedDocument.output
+            }
+        }
+    }
+
+    private func outputSettingsControls(filmSliders: Bool) -> some View {
         let output = session.displayedDocument.output
         let aspect = outputAspect
         return VStack(spacing: 10) {
@@ -208,98 +263,79 @@ public struct EditorBottomBar: View {
             ))
             .font(.footnote)
 
-            if output.filmGrain.isOn {
-                HStack {
-                    Text("強度")
-                    Slider(
-                        value: Binding(
-                            get: { output.filmGrain.strength },
-                            set: { value in updateOutput { $0.filmGrain.strength = value } }
-                        ),
-                        in: 0...100
-                    )
-                    Text("\(Int(output.filmGrain.strength.rounded()))")
-                        .frame(width: 28)
-                }
-                .font(.footnote.monospacedDigit())
-                HStack {
-                    Text("顆粒大小")
-                    Slider(
-                        value: Binding(
-                            get: { output.filmGrain.size },
-                            set: { value in updateOutput { $0.filmGrain.size = value } }
-                        ),
-                        in: 0...100
-                    )
-                    Text("\(Int(output.filmGrain.size.rounded()))")
-                        .frame(width: 28)
-                }
-                .font(.footnote.monospacedDigit())
-                HStack {
-                    Text("暗部")
-                    Slider(
-                        value: Binding(
-                            get: { output.filmGrain.shadow },
-                            set: { value in updateOutput { $0.filmGrain.shadow = value } }
-                        ),
-                        in: 0...100
-                    )
-                    Text("\(Int(output.filmGrain.shadow.rounded()))")
-                        .frame(width: 28)
-                }
-                .font(.footnote.monospacedDigit())
-                HStack {
-                    Text("高光")
-                    Slider(
-                        value: Binding(
-                            get: { output.filmGrain.highlight },
-                            set: { value in updateOutput { $0.filmGrain.highlight = value } }
-                        ),
-                        in: 0...100
-                    )
-                    Text("\(Int(output.filmGrain.highlight.rounded()))")
-                        .frame(width: 28)
-                }
-                .font(.footnote.monospacedDigit())
-            }
-
-            HStack {
-                Button {
-                    if let outputCheckpoint {
-                        session.setOutput(outputCheckpoint)
-                    }
-                    outputCheckpoint = nil
-                    currentLevel = .tools
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .bold))
-                }
-                .liquidGlassCircle(size: 44, ink: .secondary)
-                .accessibilityIdentifier("editor_level_cancel")
-
-                Spacer()
-
-                Text("導出")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button {
-                    outputCheckpoint = nil
-                    currentLevel = .tools
-                } label: {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                }
-                .liquidGlassCircle(size: 44, ink: .primary)
-                .accessibilityIdentifier("editor_level_commit")
+            if filmSliders, output.filmGrain.isOn {
+                filmGrainSliders(output.filmGrain)
             }
         }
-        .onAppear {
-            if outputCheckpoint == nil {
-                outputCheckpoint = session.displayedDocument.output
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func filmGrainSliders(_ grain: FilmGrainSettings) -> some View {
+        VStack(spacing: 10) {
+            filmGrainSlider("強度", value: grain.strength) { value in
+                updateOutput { $0.filmGrain.strength = value }
             }
+            filmGrainSlider("顆粒大小", value: grain.size) { value in
+                updateOutput { $0.filmGrain.size = value }
+            }
+            filmGrainSlider("暗部", value: grain.shadow) { value in
+                updateOutput { $0.filmGrain.shadow = value }
+            }
+            filmGrainSlider("高光", value: grain.highlight) { value in
+                updateOutput { $0.filmGrain.highlight = value }
+            }
+        }
+    }
+
+    private func filmGrainSlider(
+        _ title: String,
+        value: Double,
+        set: @escaping (Double) -> Void
+    ) -> some View {
+        HStack {
+            Text(title)
+            Slider(
+                value: Binding(get: { value }, set: set),
+                in: 0...100
+            )
+            Text("\(Int(value.rounded()))")
+                .frame(width: 28)
+        }
+        .font(.footnote.monospacedDigit())
+    }
+
+    private var outputConfirmRow: some View {
+        HStack {
+            Button {
+                if let outputCheckpoint {
+                    session.setOutput(outputCheckpoint)
+                }
+                outputCheckpoint = nil
+                currentLevel = .tools
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+            }
+            .liquidGlassCircle(size: 44, ink: .secondary)
+            .accessibilityIdentifier("editor_level_cancel")
+
+            Spacer()
+
+            Text("導出")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button {
+                outputCheckpoint = nil
+                currentLevel = .tools
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .bold))
+            }
+            .liquidGlassCircle(size: 44, ink: .primary)
+            .accessibilityIdentifier("editor_level_commit")
         }
     }
 
