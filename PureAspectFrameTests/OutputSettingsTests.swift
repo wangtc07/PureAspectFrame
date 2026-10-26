@@ -4,6 +4,13 @@ import Testing
 @testable import PureAspectFrame
 
 struct OutputSettingsTests {
+    @Test func oldFilmGrainJsonDefaultsTheZoneSliders() throws {
+        let json = #"{"isOn":true,"strength":40,"size":20}"#.data(using: .utf8)!
+        let settings = try JSONDecoder().decode(FilmGrainSettings.self, from: json)
+        #expect(settings.shadow == 100)
+        #expect(settings.highlight == 15)
+    }
+
     @Test func missingOutputSettingUsesSNSHighAndStaysOffTheLayerList() {
         let settings = OutputSettings.unset
         #expect(settings.isAdded == false)

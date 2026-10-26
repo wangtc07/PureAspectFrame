@@ -6,6 +6,7 @@ public struct EditorBottomBar: View {
     @Bindable var session: EditSession
     @Binding var currentLevel: EditorBottomLevel
     @Namespace private var barNamespace
+    @State private var outputCheckpoint: OutputSettings?
 
     public init(session: EditSession, currentLevel: Binding<EditorBottomLevel>) {
         self.session = session
@@ -125,6 +126,9 @@ public struct EditorBottomBar: View {
         VStack(spacing: 12) {
             HStack(spacing: 16) {
                 optionIconButton(icon: "square.arrow.up", label: "導出") {
+                    if outputCheckpoint == nil {
+                        outputCheckpoint = session.displayedDocument.output
+                    }
                     var output = session.displayedDocument.output
                     output.isAdded = true
                     session.setOutput(output)
@@ -231,10 +235,71 @@ public struct EditorBottomBar: View {
                         .frame(width: 28)
                 }
                 .font(.footnote.monospacedDigit())
+                HStack {
+                    Text("暗部")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.shadow },
+                            set: { value in updateOutput { $0.filmGrain.shadow = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.shadow.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
+                HStack {
+                    Text("高光")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.highlight },
+                            set: { value in updateOutput { $0.filmGrain.highlight = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.highlight.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
             }
 
-            Button("回到工具") { currentLevel = .tools }
-                .font(.footnote)
+            HStack {
+                Button {
+                    if let outputCheckpoint {
+                        session.setOutput(outputCheckpoint)
+                    }
+                    outputCheckpoint = nil
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .secondary)
+                .accessibilityIdentifier("editor_level_cancel")
+
+                Spacer()
+
+                Text("導出")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button {
+                    outputCheckpoint = nil
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .primary)
+                .accessibilityIdentifier("editor_level_commit")
+            }
+        }
+        .onAppear {
+            if outputCheckpoint == nil {
+                outputCheckpoint = session.displayedDocument.output
+            }
         }
     }
 

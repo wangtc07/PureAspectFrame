@@ -11,14 +11,35 @@ public nonisolated struct FilmGrainSettings: Codable, Equatable, Sendable {
     public var isOn: Bool
     public var strength: Double
     public var size: Double
+    /// 暗部造點有多明顯。0...100。
+    public var shadow: Double
+    /// 高光造點有多明顯。0...100。
+    public var highlight: Double
 
-    public init(isOn: Bool, strength: Double, size: Double) {
+    public init(isOn: Bool, strength: Double, size: Double, shadow: Double = 100, highlight: Double = 15) {
         self.isOn = isOn
         self.strength = min(100, max(0, strength))
         self.size = min(100, max(0, size))
+        self.shadow = min(100, max(0, shadow))
+        self.highlight = min(100, max(0, highlight))
     }
 
     public static let off = FilmGrainSettings(isOn: false, strength: 25, size: 30)
+
+    private enum CodingKeys: String, CodingKey {
+        case isOn, strength, size, shadow, highlight
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            isOn: try container.decode(Bool.self, forKey: .isOn),
+            strength: try container.decode(Double.self, forKey: .strength),
+            size: try container.decode(Double.self, forKey: .size),
+            shadow: try container.decodeIfPresent(Double.self, forKey: .shadow) ?? 100,
+            highlight: try container.decodeIfPresent(Double.self, forKey: .highlight) ?? 15
+        )
+    }
 }
 
 public nonisolated struct OutputFrame: Equatable, Sendable {

@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import PhotosUI
 
 /// 快速導入模式視圖（選取照片後直接套用模板預覽，免顯示複雜編輯面板，一鍵快速導出）
 public struct QuickImportView: View {
@@ -13,6 +12,7 @@ public struct QuickImportView: View {
     @State private var showingFullEditor: Bool = false
     @State private var showingShareSheet: Bool = false
     @State private var exportItems: [Any] = []
+    @State private var previewImages: [CGImage] = []
     
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -69,40 +69,30 @@ public struct QuickImportView: View {
                     .padding(.top, 8)
                 }
                 
-                // 完整免編輯欄畫布預覽 (Aspect-Fit)
-                let activeRatio = selectedTemplate?.canvasRatio ?? .ig4x5
-                let activeBorder = selectedTemplate?.borderSettings ?? BorderSettings()
-                let activeBackground = selectedTemplate?.backgroundMode ?? .white
-                let activeFooter = selectedTemplate?.footerSettings ?? FooterSettings()
-                
-                if let rendered = ImageRendererService.render(
-                    image: sourceImage,
-                    canvasRatio: activeRatio,
-                    internalRatio: .square1x1,
-                    isZeroCrop: false,
-                    borderSettings: activeBorder,
-                    backgroundMode: activeBackground,
-                    footerSettings: activeFooter,
-                    exif: exifMetadata,
-                    baseWidth: 1080
-                ) {
-                    Image(decorative: rendered, scale: 1.0)
-                        .resizable()
-                        .scaledToFit()
-                        .shadow(color: Color.black.opacity(0.12), radius: 12, x: 0, y: 6)
-                        .padding()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(activeBackground.stageBackgroundColor)
-                        .animation(.easeInOut(duration: 0.35), value: activeBackground.stageBackgroundColor)
+                // 跟導出同一套成品。有切割時這裡就是切好的那幾張。
+                Group {
+                    if previewImages.isEmpty {
+                        ProgressView("正在算輸出")
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(Array(previewImages.enumerated()), id: \.offset) { _, image in
+                                    Image(decorative: image, scale: 1)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .shadow(color: Color.black.opacity(0.12), radius: 12, x: 0, y: 6)
+                                }
+                            }
+                            .padding()
+                            .frame(minHeight: 0, maxHeight: .infinity)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(stageColor)
                 
                 ChromeGlassGroup(spacing: 12) {
-                    quickImportBottomButtons(
-                        ratio: activeRatio,
-                        border: activeBorder,
-                        background: activeBackground,
-                        footer: activeFooter
-                    )
+                    quickImportBottomButtons(document: activeDocument)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
@@ -120,15 +110,32 @@ public struct QuickImportView: View {
             .sheet(isPresented: $showingShareSheet) {
                 ShareActivityView(activityItems: exportItems)
             }
+            .task(id: photoToken) {
+                previewImages = QuickImportRendering.slices(
+                    document: activeDocument,
+                    photo: sourceImage,
+                    exif: exifMetadata
+                )
+            }
         }
     }
+
+    private var activeDocument: FrameDocument {
+        QuickImportRendering.document(for: selectedTemplate)
+    }
+
+    /// 成品圖自己帶白邊。外圍用反差底，白框才看得清楚。
+    private var stageColor: Color {
+        let color = activeDocument.background.color
+        let luminance = color.red * 0.299 + color.green * 0.587 + color.blue * 0.114
+        return luminance > 0.6 ? BackgroundMode.stageDarkColor : BackgroundMode.stageLightColor
+    }
+
+    private var photoToken: String {
+        "\(ObjectIdentifier(sourceImage))-\(selectedTemplate?.id.uuidString ?? "default")"
+    }
     
-    private func quickImportBottomButtons(
-        ratio: CanvasRatio,
-        border: BorderSettings,
-        background: BackgroundMode,
-        footer: FooterSettings
-    ) -> some View {
+    private func quickImportBottomButtons(document: FrameDocument) -> some View {
         HStack(spacing: ChromeMetrics.groupSpacing) {
             Button {
                 showingFullEditor = true
@@ -145,12 +152,7 @@ public struct QuickImportView: View {
             .buttonStyle(.plain)
             
             Button {
-                performQuickExport(
-                    ratio: ratio,
-                    border: border,
-                    background: background,
-                    footer: footer
-                )
+                performQuickExport(document: document)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "square.and.arrow.up")
@@ -165,37 +167,27 @@ public struct QuickImportView: View {
         }
     }
     
-    private func performQuickExport(
-        ratio: CanvasRatio,
-        border: BorderSettings,
-        background: BackgroundMode,
-        footer: FooterSettings
-    ) {
-        if let rendered = ImageRendererService.render(
-            image: sourceImage,
-            canvasRatio: ratio,
-            internalRatio: .square1x1,
-            isZeroCrop: false,
-            borderSettings: border,
-            backgroundMode: background,
-            footerSettings: footer,
-            exif: exifMetadata,
-            baseWidth: 1080
-        ),
-        let data = ColorSpaceService.exportImageWithMetadata(image: rendered, metadata: exifMetadata),
-        let uiImg = UIImage(data: data) {
-            exportItems = [uiImg]
-            
-            // 寫入歷史作品
-            let record = ArtworkRecord(
-                title: exifMetadata.cameraDisplayString.isEmpty ? "快速導出" : exifMetadata.cameraDisplayString,
-                storagePolicy: .fullImage,
-                thumbnailData: data,
-                exportedImageData: data,
-                diskSizeBytes: Int64(data.count)
-            )
-            modelContext.insert(record)
-            showingShareSheet = true
+    private func performQuickExport(document: FrameDocument) {
+        let slices = QuickImportRendering.slices(
+            document: document,
+            photo: sourceImage,
+            exif: exifMetadata
+        )
+        let urls = slices.compactMap { image in
+            try? ExportShareService.writeShareJPEG(image: image, exif: exifMetadata)
         }
+        guard let first = urls.first, let data = try? Data(contentsOf: first) else { return }
+        exportItems = urls
+        let documentJSON = try? JSONEncoder().encode(document)
+        let record = ArtworkRecord(
+            title: exifMetadata.cameraDisplayString.isEmpty ? "快速導出" : exifMetadata.cameraDisplayString,
+            storagePolicy: .fullImage,
+            thumbnailData: data,
+            exportedImageData: data,
+            documentJSON: documentJSON.flatMap { String(data: $0, encoding: .utf8) },
+            diskSizeBytes: Int64(data.count)
+        )
+        modelContext.insert(record)
+        showingShareSheet = true
     }
 }

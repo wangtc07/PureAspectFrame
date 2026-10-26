@@ -255,8 +255,12 @@ public final class EditSession {
             if let customHandler = renderSliceHandler {
                 slices = try await customHandler(scene, entry.cgImage)
             } else if let photo = entry.cgImage {
-                let finished = PhotoFinish.image(source: photo, scene: scene, settings: displayedDocument.output)
-                slices = ImageRendererService.renderSlices(scene: scene, photo: photo, finishedPhoto: finished)
+                slices = PhotoFinish.slices(
+                    document: displayedDocument,
+                    photo: photo,
+                    crop: crop(for: entry.id),
+                    exif: entry.exif
+                )
             } else {
                 slices = try await ExportRenderer.render(
                     scene: scene,
