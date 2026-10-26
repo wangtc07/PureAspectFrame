@@ -21,6 +21,76 @@ nonisolated enum BorderWidthStep {
     }
 }
 
+/// 逐邊寬度的連結。長按後可再點多邊；開始拖其中一條滑桿才編成同一組。雙擊已連結的邊則退出該組。
+struct BorderEdgeLinks {
+    var groups: [Set<PaddingEdge>] = []
+    var pending: Set<PaddingEdge> = []
+    var lastTap: (edge: PaddingEdge, date: Date)?
+
+    var isChoosing: Bool { !pending.isEmpty }
+
+    func isPending(_ edge: PaddingEdge) -> Bool {
+        pending.contains(edge)
+    }
+
+    func targets(for edge: PaddingEdge) -> Set<PaddingEdge> {
+        if let group = groups.first(where: { $0.contains(edge) && $0.count >= 2 }) {
+            return group
+        }
+        return [edge]
+    }
+
+    func isLinked(_ edge: PaddingEdge) -> Bool {
+        targets(for: edge).count >= 2
+    }
+
+    mutating func longPress(_ edge: PaddingEdge) {
+        pending = [edge]
+        lastTap = nil
+    }
+
+    mutating func tap(_ edge: PaddingEdge, now: Date = Date()) {
+        if isChoosing {
+            if pending.contains(edge) {
+                pending.remove(edge)
+            } else {
+                pending.insert(edge)
+            }
+            lastTap = nil
+            return
+        }
+        if let lastTap, lastTap.edge == edge, now.timeIntervalSince(lastTap.date) < 0.35 {
+            unlink(edge)
+            self.lastTap = nil
+            return
+        }
+        lastTap = (edge, now)
+    }
+
+    /// 拖到待選裡的邊時，才把目前點選的邊收成一組。
+    mutating func beginDrag(on edge: PaddingEdge) -> Set<PaddingEdge> {
+        if pending.contains(edge) {
+            if pending.count >= 2 {
+                let selected = pending
+                groups = groups
+                    .map { $0.subtracting(selected) }
+                    .filter { $0.count >= 2 }
+                groups.append(selected)
+            }
+            pending = []
+        } else if isChoosing {
+            pending = []
+        }
+        return targets(for: edge)
+    }
+
+    mutating func unlink(_ edge: PaddingEdge) {
+        groups = groups
+            .map { $0.subtracting([edge]) }
+            .filter { $0.count >= 2 }
+    }
+}
+
 /// 選項調整層 (D) 具體調整介面 (E19, E22, D4, D5)
 public struct EditorOptionAdjustViews: View {
     @Bindable var session: EditSession
@@ -31,6 +101,7 @@ public struct EditorOptionAdjustViews: View {
     @FocusState private var isBorderWidthFocused: Bool
     @State private var signaturePickerItem: PhotosPickerItem?
     @State private var borderWidthText = ""
+    @State private var borderEdgeLinks = BorderEdgeLinks()
 
     public init(
         session: EditSession,
@@ -281,6 +352,9 @@ public struct EditorOptionAdjustViews: View {
             return AnyView(EmptyView())
         }
         let perSide = ring.sizing.convertedToPerSide()
+        if case .perSide = ring.sizing {
+            return AnyView(perSideWidthControls(perSide: perSide, id: id))
+        }
         return AnyView(
             VStack(spacing: 6) {
                 HStack {
@@ -336,6 +410,72 @@ public struct EditorOptionAdjustViews: View {
         )
     }
 
+    private func perSideWidthControls(perSide: EdgeValues<Percent>, id: BorderRing.ID) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("邊框寬度")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if borderEdgeLinks.isChoosing {
+                    Text("再點其他邊，滑動後連結")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            ForEach(PaddingEdge.allCases) { edge in
+                perSideWidthRow(edge: edge, perSide: perSide, id: id)
+            }
+        }
+    }
+
+    private func perSideWidthRow(edge: PaddingEdge, perSide: EdgeValues<Percent>, id: BorderRing.ID) -> some View {
+        let linked = borderEdgeLinks.isLinked(edge)
+        let armed = borderEdgeLinks.isPending(edge)
+        let value = perSide[edge].value
+        return HStack(spacing: 8) {
+            Text(edge.rawValue)
+                .font(.footnote.weight(linked || armed ? .semibold : .regular))
+                .foregroundStyle(armed ? Color.accentColor : (linked ? Color.primary : Color.secondary))
+                .frame(width: 28, height: 28)
+                .background(
+                    (armed || linked) ? Color.accentColor.opacity(armed ? 0.22 : 0.12) : Color.primary.opacity(0.06),
+                    in: Circle()
+                )
+                .overlay {
+                    if linked {
+                        Circle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
+                    }
+                }
+                .contentShape(Circle())
+                .onLongPressGesture(minimumDuration: 0.45) {
+                    borderEdgeLinks.longPress(edge)
+                }
+                .onTapGesture {
+                    borderEdgeLinks.tap(edge)
+                }
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { newValue in
+                        let edges = borderEdgeLinks.beginDrag(on: edge)
+                        applyBorderWidth(
+                            BorderWidthStep.snapped(newValue),
+                            id: id,
+                            edges: edges
+                        )
+                    }
+                ),
+                in: BorderWidthStep.range,
+                step: BorderWidthStep.step
+            )
+            Text("\(BorderWidthStep.label(value))%")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+    }
+
     private func commitBorderWidthText() {
         guard let id = currentBorderID,
               let ring = session.displayedDocument.layers.border(id) else { return }
@@ -351,7 +491,11 @@ public struct EditorOptionAdjustViews: View {
         isBorderWidthFocused = false
     }
 
-    private func applyBorderWidth(_ value: Double, id: BorderRing.ID) {
+    private func applyBorderWidth(
+        _ value: Double,
+        id: BorderRing.ID,
+        edges targets: Set<PaddingEdge>? = nil
+    ) {
         let percent = Percent(BorderWidthStep.snapped(value))
         session.edit { snapshot in
             guard let ring = snapshot.document.layers.border(id) else { return }
@@ -359,10 +503,12 @@ public struct EditorOptionAdjustViews: View {
             case .equal:
                 try? snapshot.document.layers.setSizing(.equal(percent), on: id)
             case .perSide:
-                try? snapshot.document.layers.setSizing(
-                    .perSide(EdgeValues(top: percent, bottom: percent, left: percent, right: percent)),
-                    on: id
-                )
+                var edges = ring.sizing.convertedToPerSide()
+                let written = targets ?? Set(PaddingEdge.allCases)
+                for edge in written {
+                    edges[edge] = percent
+                }
+                try? snapshot.document.layers.setSizing(.perSide(edges), on: id)
             case .ratio(var ratio):
                 ratio.minimum = EdgeValues(top: percent, bottom: percent, left: percent, right: percent)
                 try? snapshot.document.layers.setSizing(.ratio(ratio), on: id)

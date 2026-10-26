@@ -214,4 +214,10 @@ struct EditSessionUndoTests {
         #expect(KeyboardMotion.animationOptions(curveRaw: 7) == (UInt(7) << 16))
         #expect(KeyboardMotion.animationOptions(curveRaw: 0) == 0)
     }
+
+    @Test func keyboardLiftIgnoresStaleInterruptedCompletions() {
+        #expect(KeyboardFollowEpoch.shouldCommit(finished: true, token: 2, current: 2))
+        #expect(!KeyboardFollowEpoch.shouldCommit(finished: false, token: 1, current: 2))
+        #expect(!KeyboardFollowEpoch.shouldCommit(finished: true, token: 1, current: 2))
+    }
 }

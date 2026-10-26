@@ -18,6 +18,13 @@ enum KeyboardMotion {
     }
 }
 
+/// 被新一輪鍵盤動畫打斷時，舊的 completion 不可再寫回上移量，否則卡片會停在半空。
+enum KeyboardFollowEpoch {
+    static func shouldCommit(finished: Bool, token: Int, current: Int) -> Bool {
+        finished && token == current
+    }
+}
+
 #if canImport(UIKit)
 /// 用鍵盤通知的時間與曲線去推一根看不見的尺，編輯欄每幀跟著這根尺，不再另起一段比較慢的動畫。
 final class KeyboardOverlapDriver: NSObject {
@@ -25,11 +32,14 @@ final class KeyboardOverlapDriver: NSObject {
     private let probe = UIView(frame: CGRect(x: -4, y: 0, width: 1, height: 0))
     private var link: CADisplayLink?
     private var target: CGFloat = 0
+    private var epoch = 0
 
     func follow(overlap: CGFloat, duration: Double, curveRaw: Int) {
         attachProbeIfNeeded()
         link?.invalidate()
         link = nil
+        epoch += 1
+        let token = epoch
         let presented = probe.layer.presentation()?.frame.height ?? probe.frame.height
         probe.frame = CGRect(x: -4, y: 0, width: 1, height: presented)
         target = overlap
@@ -40,11 +50,16 @@ final class KeyboardOverlapDriver: NSObject {
         }
         let options = UIView.AnimationOptions(rawValue: KeyboardMotion.animationOptions(curveRaw: curveRaw))
             .union(.beginFromCurrentState)
+            .union(.allowUserInteraction)
         UIView.animate(withDuration: duration, delay: 0, options: options, animations: {
             self.probe.frame.size.height = overlap
-        }, completion: { _ in
+        }, completion: { finished in
+            guard KeyboardFollowEpoch.shouldCommit(finished: finished, token: token, current: self.epoch) else {
+                return
+            }
             self.link?.invalidate()
             self.link = nil
+            self.probe.frame.size.height = overlap
             self.onOverlap?(overlap)
         })
         let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -259,15 +274,10 @@ public struct EditorView: View {
             }
             #if canImport(UIKit)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-                guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-                let overlap = Self.keyboardOverlap(
-                    screenMaxY: UIScreen.main.bounds.maxY,
-                    keyboardMinY: frame.minY
-                )
-                let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-                let curveRaw = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 7
-                keyboardFollow.onOverlap = { keyboardOverlap = $0 }
-                keyboardFollow.follow(overlap: overlap, duration: duration, curveRaw: curveRaw)
+                applyKeyboardFrameNotification(note)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+                applyKeyboardFrameNotification(note, forceOverlap: 0)
             }
             #endif
         }
@@ -328,6 +338,30 @@ public struct EditorView: View {
             Button("繼續編輯", role: .cancel) { }
         }
     }
+
+    #if canImport(UIKit)
+    private func applyKeyboardFrameNotification(
+        _ note: Notification,
+        forceOverlap: CGFloat? = nil
+    ) {
+        let overlap: CGFloat
+        if let forceOverlap {
+            overlap = forceOverlap
+        } else {
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let screenMaxY = screen?.screen.bounds.maxY ?? UIScreen.main.bounds.maxY
+            overlap = Self.keyboardOverlap(screenMaxY: screenMaxY, keyboardMinY: frame.minY)
+        }
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curveRaw = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 7
+        keyboardFollow.onOverlap = { keyboardOverlap = $0 }
+        keyboardFollow.follow(overlap: overlap, duration: duration, curveRaw: curveRaw)
+    }
+    #endif
 
     private var bottomChrome: some View {
         VStack(spacing: 0) {

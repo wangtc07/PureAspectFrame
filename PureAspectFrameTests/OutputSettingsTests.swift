@@ -14,6 +14,26 @@ struct OutputSettingsTests {
         #expect(BorderWidthStep.label(5.5) == "5.5")
     }
 
+    @Test func perSideLinksJoinOnLongPressThenTapAndSplitOnDoubleTap() {
+        var links = BorderEdgeLinks()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        links.longPress(.top)
+        links.tap(.bottom, now: t0)
+        links.tap(.left, now: t0.addingTimeInterval(0.2))
+        #expect(links.targets(for: .top) == [.top])
+        #expect(links.isChoosing)
+
+        _ = links.beginDrag(on: .bottom)
+        #expect(links.targets(for: .top) == [.top, .bottom, .left])
+        #expect(links.targets(for: .right) == [.right])
+        #expect(!links.isChoosing)
+
+        links.tap(.top, now: t0.addingTimeInterval(2))
+        links.tap(.top, now: t0.addingTimeInterval(2.2))
+        #expect(links.targets(for: .top) == [.top])
+        #expect(links.targets(for: .bottom) == [.bottom])
+    }
+
     @Test func oldFilmGrainJsonDefaultsTheZoneSliders() throws {
         let json = #"{"isOn":true,"strength":40,"size":20}"#.data(using: .utf8)!
         let settings = try JSONDecoder().decode(FilmGrainSettings.self, from: json)

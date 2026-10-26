@@ -30,6 +30,25 @@ public nonisolated struct EdgeValues<Value: Codable & Equatable & Sendable>: Cod
         self.left = left
         self.right = right
     }
+
+    public subscript(edge: PaddingEdge) -> Value {
+        get {
+            switch edge {
+            case .top: return top
+            case .bottom: return bottom
+            case .left: return left
+            case .right: return right
+            }
+        }
+        set {
+            switch edge {
+            case .top: top = newValue
+            case .bottom: bottom = newValue
+            case .left: left = newValue
+            case .right: right = newValue
+            }
+        }
+    }
 }
 
 public nonisolated enum CanvasAspect: Equatable, Hashable, Sendable {
