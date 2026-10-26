@@ -9,7 +9,8 @@ public nonisolated final class ImageRendererService: Sendable {
         scene: FrameScene,
         photo: CGImage? = nil,
         scale: CGFloat = 1.0,
-        drawGuides: Bool = false
+        drawGuides: Bool = false,
+        finishedPhoto: CGImage? = nil
     ) -> CGImage? {
         let width = scene.canvasSize.width
         let height = scene.canvasSize.height
@@ -27,7 +28,14 @@ public nonisolated final class ImageRendererService: Sendable {
             return nil
         }
         
-        FramePainter.paint(scene: scene, photo: photo, into: context, scale: scale, drawGuides: drawGuides)
+        FramePainter.paint(
+            scene: scene,
+            photo: photo,
+            into: context,
+            scale: scale,
+            drawGuides: drawGuides,
+            finishedPhoto: finishedPhoto
+        )
         return context.makeImage()
     }
     
@@ -36,9 +44,16 @@ public nonisolated final class ImageRendererService: Sendable {
         scene: FrameScene,
         photo: CGImage? = nil,
         scale: CGFloat = 1.0,
-        drawGuides: Bool = false
+        drawGuides: Bool = false,
+        finishedPhoto: CGImage? = nil
     ) -> [CGImage] {
-        guard let fullCanvas = render(scene: scene, photo: photo, scale: scale, drawGuides: drawGuides) else {
+        guard let fullCanvas = render(
+            scene: scene,
+            photo: photo,
+            scale: scale,
+            drawGuides: drawGuides,
+            finishedPhoto: finishedPhoto
+        ) else {
             return []
         }
         if scene.slices.count <= 1 {

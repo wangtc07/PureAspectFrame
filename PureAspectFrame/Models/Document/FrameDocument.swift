@@ -51,19 +51,23 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
     /// 透明 PNG 簽名。有圖時畫在簽名積木上，保留 alpha。
     public var signatureImagePNG: Data?
     public var lensOverride: LensOverride?
+    /// 沒加入時輸出用 SNS 高畫質。加入後記在作品裡，圖層清單放最上面。
+    public var output: OutputSettings
 
     public init(
         layers: LayerStack = LayerStack(),
         background: BackgroundSpec = .white,
         signatureText: String = "",
         signatureImagePNG: Data? = nil,
-        lensOverride: LensOverride? = nil
+        lensOverride: LensOverride? = nil,
+        output: OutputSettings = .unset
     ) {
         self.layers = layers
         self.background = background
         self.signatureText = signatureText
         self.signatureImagePNG = signatureImagePNG
         self.lensOverride = lensOverride
+        self.output = output
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -72,6 +76,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         case signatureText
         case signatureImagePNG
         case lensOverride
+        case output
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -81,6 +86,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         try container.encode(signatureText, forKey: .signatureText)
         try container.encodeIfPresent(signatureImagePNG, forKey: .signatureImagePNG)
         try container.encode(lensOverride, forKey: .lensOverride)
+        try container.encode(output, forKey: .output)
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +103,7 @@ public nonisolated struct FrameDocument: Codable, Equatable, Sendable {
         signatureText = try container.decode(String.self, forKey: .signatureText)
         signatureImagePNG = try container.decodeIfPresent(Data.self, forKey: .signatureImagePNG)
         lensOverride = try container.decodeIfPresent(LensOverride.self, forKey: .lensOverride)
+        output = try container.decodeIfPresent(OutputSettings.self, forKey: .output) ?? .unset
     }
 }
 

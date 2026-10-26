@@ -1,0 +1,84 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import PureAspectFrame
+
+struct OutputSettingsTests {
+    @Test func oldFilmGrainJsonDefaultsTheZoneSliders() throws {
+        let json = #"{"isOn":true,"strength":40,"size":20}"#.data(using: .utf8)!
+        let settings = try JSONDecoder().decode(FilmGrainSettings.self, from: json)
+        #expect(settings.shadow == 100)
+        #expect(settings.highlight == 15)
+    }
+
+    @Test func missingOutputSettingUsesSNSHighAndStaysOffTheLayerList() {
+        let settings = OutputSettings.unset
+        #expect(settings.isAdded == false)
+        #expect(settings.effectiveSize == .snsHigh)
+        #expect(settings.effectiveRetainedGrain < 0.5)
+        #expect(settings.effectiveFilmGrain.isOn == false)
+    }
+
+    @Test func snsHighUsesSocialPixels() {
+        let square = OutputSettings.canvasSize(choice: .snsHigh, widthOverHeight: 1)
+        #expect(square == CGSize(width: 1080, height: 1080))
+
+        let landscape = OutputSettings.canvasSize(choice: .snsHigh, widthOverHeight: 4.0 / 3.0)
+        #expect(landscape == CGSize(width: 1920, height: 1440))
+
+        let portrait = OutputSettings.canvasSize(choice: .snsHigh, widthOverHeight: 3.0 / 4.0)
+        #expect(portrait.width == 1080)
+        #expect(portrait.height == 1440)
+    }
+
+    @Test func customSizeFollowsTheFrameAndOnlyScalesThePhoto() {
+        let frame = OutputSettings.framedPixels(
+            canvas: CGSize(width: 100, height: 100),
+            photoFraction: CGSize(width: 0.5, height: 0.5),
+            sourcePhoto: CGSize(width: 4000, height: 4000)
+        )
+        #expect(frame.photo == CGSize(width: 50, height: 50))
+        #expect(frame.canvas == CGSize(width: 100, height: 100))
+    }
+
+    @Test func customSizeCannotMakeThePhotoLargerThanTheOriginal() {
+        let frame = OutputSettings.framedPixels(
+            canvas: CGSize(width: 100, height: 100),
+            photoFraction: CGSize(width: 0.5, height: 0.5),
+            sourcePhoto: CGSize(width: 40, height: 40)
+        )
+        #expect(frame.photo == CGSize(width: 40, height: 40))
+        #expect(frame.canvas == CGSize(width: 80, height: 80))
+    }
+
+    @Test func originalOutputDoesNotShrinkThePhoto() {
+        let frame = OutputSettings.framedPixels(
+            canvas: CGSize(width: 100, height: 100),
+            photoFraction: CGSize(width: 0.5, height: 0.5),
+            sourcePhoto: CGSize(width: 200, height: 200),
+            useSourcePhoto: true
+        )
+        #expect(frame.photo == CGSize(width: 200, height: 200))
+        #expect(frame.canvas == CGSize(width: 400, height: 400))
+    }
+
+    @Test func typingOneSideFillsTheOtherFromTheFrame() {
+        let size = OutputSettings.linkedCanvas(width: 200, height: nil, widthOverHeight: 0.5)
+        #expect(size == CGSize(width: 200, height: 400))
+        let other = OutputSettings.linkedCanvas(width: nil, height: 400, widthOverHeight: 0.5)
+        #expect(other == CGSize(width: 200, height: 400))
+    }
+
+    @Test func customGapKeepsEachExportedSliceAt1080() throws {
+        var stack = LayerStack()
+        stack.setSplit(SplitLayer(count: 2, gap: .custom(Percent(1))))
+        let scene = FrameScene(
+            document: FrameDocument(layers: stack),
+            photoPixelSize: CGSize(width: 6000, height: 4000),
+            format: .sns
+        )
+        #expect(scene.slices.count == 2)
+        #expect(scene.slices.allSatisfy { $0.width == 1080 })
+        #expect(scene.canvasSize.width == 1080 * 2 + scene.fileGap)
+    }
+}

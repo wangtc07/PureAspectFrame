@@ -146,6 +146,11 @@ public final class EditSession {
         activeDraft!.optionCheckpoint = activeDraft!.snapshot
     }
 
+    public func setOutput(_ output: OutputSettings) {
+        committed.document.output = output
+        activeDraft?.snapshot.document.output = output
+    }
+
     public func edit(_ update: (inout EditSnapshot) -> Void) {
         guard activeDraft != nil else { return }
         update(&activeDraft!.snapshot)
@@ -233,15 +238,29 @@ public final class EditSession {
         var renderedSnapshots: [(entry: PhotoEntry, fileURLs: [URL])] = []
 
         for entry in entries {
+            let pixels = entry.cgImage.map {
+                PhotoFinish.pixels(
+                    document: displayedDocument,
+                    photoPixelSize: CGSize(width: $0.width, height: $0.height)
+                )
+            } ?? ExportFormat.sns.pixels(for: displayedDocument, photoPixelSize: entry.pixelSize)
             let scene = FrameScene(
                 document: displayedDocument,
                 photoPixelSize: entry.pixelSize,
                 crop: crop(for: entry.id),
-                format: format
+                pixels: pixels,
+                exif: entry.exif
             )
             let slices: [CGImage]
             if let customHandler = renderSliceHandler {
                 slices = try await customHandler(scene, entry.cgImage)
+            } else if let photo = entry.cgImage {
+                slices = PhotoFinish.slices(
+                    document: displayedDocument,
+                    photo: photo,
+                    crop: crop(for: entry.id),
+                    exif: entry.exif
+                )
             } else {
                 slices = try await ExportRenderer.render(
                     scene: scene,

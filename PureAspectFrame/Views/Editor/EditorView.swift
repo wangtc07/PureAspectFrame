@@ -181,13 +181,22 @@ public struct EditorView: View {
 
                     // 畫布座標固定。編輯欄疊在下方，鍵盤只推高欄位，圖片繞剩餘區域中心縮放。
                     ZStack(alignment: .bottom) {
-                        CanvasStageView(
-                            session: session,
-                            currentLevel: currentLevel,
-                            isBottomPanelCollapsed: $isBottomPanelCollapsed,
-                            reservedBottom: bottomChromeHeight + bottomPadding,
-                            referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
-                        )
+                        Group {
+                            if session.displayedDocument.output.isAdded {
+                                OutputPreviewView(
+                                    session: session,
+                                    reservedBottom: bottomChromeHeight + bottomPadding
+                                )
+                            } else {
+                                CanvasStageView(
+                                    session: session,
+                                    currentLevel: currentLevel,
+                                    isBottomPanelCollapsed: $isBottomPanelCollapsed,
+                                    reservedBottom: bottomChromeHeight + bottomPadding,
+                                    referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
+                                )
+                            }
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         bottomChrome
@@ -249,24 +258,22 @@ public struct EditorView: View {
                     session.enter(.existing(ref))
                     currentLevel = .options(.existing(ref))
                 }
+            } onSelectOutput: {
+                currentLevel = .output
             }
         }
         .sheet(isPresented: $showingSNSPreview) {
-            let rendered = ImageRendererService.render(
+            let photo = currentPhotoCGImage ?? DemoImageProvider.makeDemoImage()
+            let entry = session.entries.first { $0.id == session.selectedPhotoID } ?? session.entries.first
+            let slices = PhotoFinish.slices(
                 document: session.displayedDocument,
-                photo: currentPhotoCGImage ?? DemoImageProvider.makeDemoImage(),
-                crop: session.crop(for: session.selectedPhotoID ?? UUID()),
-                format: .sns
-            ) ?? DemoImageProvider.makeDemoImage()
-            let slices = ImageRendererService.renderSlices(
-                document: session.displayedDocument,
-                photo: currentPhotoCGImage ?? DemoImageProvider.makeDemoImage(),
-                crop: session.crop(for: session.selectedPhotoID ?? UUID()),
-                format: .sns
+                photo: photo,
+                crop: session.crop(for: entry?.id ?? UUID()),
+                exif: entry?.exif
             )
             SNSPreviewView(
-                renderedImage: rendered,
-                slices: slices,
+                renderedImage: slices.first ?? photo,
+                slices: slices.isEmpty ? [photo] : slices,
                 initialPlatform: .instagram
             )
         }

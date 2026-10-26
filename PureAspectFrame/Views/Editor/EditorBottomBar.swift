@@ -6,6 +6,7 @@ public struct EditorBottomBar: View {
     @Bindable var session: EditSession
     @Binding var currentLevel: EditorBottomLevel
     @Namespace private var barNamespace
+    @State private var outputCheckpoint: OutputSettings?
 
     public init(session: EditSession, currentLevel: Binding<EditorBottomLevel>) {
         self.session = session
@@ -21,6 +22,9 @@ public struct EditorBottomBar: View {
             case .tools:
                 levelBToolsView
                     .accessibilityIdentifier("editor_level_tools")
+            case .output:
+                outputSettingsView
+                    .accessibilityIdentifier("editor_level_output")
             case .options(let target):
                 levelCOptionsView(target: target)
                     .accessibilityIdentifier("editor_level_options")
@@ -120,7 +124,17 @@ public struct EditorBottomBar: View {
     // MARK: - B. 只有工具選項
     private var levelBToolsView: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 36) {
+            HStack(spacing: 16) {
+                optionIconButton(icon: "square.arrow.up", label: "導出") {
+                    if outputCheckpoint == nil {
+                        outputCheckpoint = session.displayedDocument.output
+                    }
+                    var output = session.displayedDocument.output
+                    output.isAdded = true
+                    session.setOutput(output)
+                    currentLevel = .output
+                }
+
                 optionIconButton(icon: "square.inset.filled", label: "邊框") {
                     session.enter(.new(.border))
                     currentLevel = .options(.new(.border))
@@ -138,6 +152,198 @@ public struct EditorBottomBar: View {
             }
             .frame(height: 64)
         }
+    }
+
+    private var outputSettingsView: some View {
+        let output = session.displayedDocument.output
+        let aspect = outputAspect
+        return VStack(spacing: 10) {
+            Picker("輸出尺寸", selection: sizeChoice) {
+                Text("SNS 高畫質").tag(OutputSizeTag.snsHigh)
+                Text("自訂大小").tag(OutputSizeTag.custom)
+                Text("原圖輸出").tag(OutputSizeTag.original)
+            }
+            .pickerStyle(.segmented)
+
+            if case .custom(let width) = output.size {
+                let linked = OutputSettings.linkedCanvas(width: width, height: nil, widthOverHeight: aspect)
+                HStack {
+                    Text("寬 \(width)")
+                    Spacer()
+                    Text("高 \(Int(linked.height))")
+                }
+                .font(.footnote.monospacedDigit())
+                Slider(
+                    value: Binding(
+                        get: { Double(width) },
+                        set: { newValue in
+                            updateOutput { $0.size = .custom(width: max(64, Int(newValue.rounded()))) }
+                        }
+                    ),
+                    in: 64...4096
+                )
+            }
+
+            HStack {
+                Text("保留原顆粒")
+                Spacer()
+                Text("\(Int((output.retainedGrain * 100).rounded()))")
+            }
+            .font(.footnote)
+            Slider(
+                value: Binding(
+                    get: { output.retainedGrain },
+                    set: { newValue in updateOutput { $0.retainedGrain = newValue } }
+                ),
+                in: 0...1
+            )
+
+            Toggle("加上膠片顆粒", isOn: Binding(
+                get: { output.filmGrain.isOn },
+                set: { isOn in
+                    updateOutput {
+                        $0.filmGrain.isOn = isOn
+                    }
+                }
+            ))
+            .font(.footnote)
+
+            if output.filmGrain.isOn {
+                HStack {
+                    Text("強度")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.strength },
+                            set: { value in updateOutput { $0.filmGrain.strength = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.strength.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
+                HStack {
+                    Text("顆粒大小")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.size },
+                            set: { value in updateOutput { $0.filmGrain.size = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.size.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
+                HStack {
+                    Text("暗部")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.shadow },
+                            set: { value in updateOutput { $0.filmGrain.shadow = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.shadow.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
+                HStack {
+                    Text("高光")
+                    Slider(
+                        value: Binding(
+                            get: { output.filmGrain.highlight },
+                            set: { value in updateOutput { $0.filmGrain.highlight = value } }
+                        ),
+                        in: 0...100
+                    )
+                    Text("\(Int(output.filmGrain.highlight.rounded()))")
+                        .frame(width: 28)
+                }
+                .font(.footnote.monospacedDigit())
+            }
+
+            HStack {
+                Button {
+                    if let outputCheckpoint {
+                        session.setOutput(outputCheckpoint)
+                    }
+                    outputCheckpoint = nil
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .secondary)
+                .accessibilityIdentifier("editor_level_cancel")
+
+                Spacer()
+
+                Text("導出")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button {
+                    outputCheckpoint = nil
+                    currentLevel = .tools
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .liquidGlassCircle(size: 44, ink: .primary)
+                .accessibilityIdentifier("editor_level_commit")
+            }
+        }
+        .onAppear {
+            if outputCheckpoint == nil {
+                outputCheckpoint = session.displayedDocument.output
+            }
+        }
+    }
+
+    private enum OutputSizeTag: Hashable {
+        case snsHigh
+        case custom
+        case original
+    }
+
+    private var sizeChoice: Binding<OutputSizeTag> {
+        Binding(
+            get: {
+                switch session.displayedDocument.output.size {
+                case .snsHigh: return .snsHigh
+                case .custom: return .custom
+                case .originalPhoto: return .original
+                }
+            },
+            set: { tag in
+                updateOutput { output in
+                    switch tag {
+                    case .snsHigh:
+                        output.size = .snsHigh
+                    case .custom:
+                        output.size = .custom(width: 1080)
+                    case .original:
+                        output.size = .originalPhoto
+                    }
+                }
+            }
+        )
+    }
+
+    private var outputAspect: Double {
+        let scene = session.displayedScene
+        guard scene.unitCanvas.height > 0 else { return 1 }
+        return scene.unitCanvas.width / scene.unitCanvas.height
+    }
+
+    private func updateOutput(_ change: (inout OutputSettings) -> Void) {
+        var output = session.displayedDocument.output
+        output.isAdded = true
+        change(&output)
+        session.setOutput(output)
     }
 
     // MARK: - C. 工具選項列
