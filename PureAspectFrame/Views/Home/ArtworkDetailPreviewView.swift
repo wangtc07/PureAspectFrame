@@ -145,7 +145,7 @@ public struct ArtworkDetailPreviewView: View {
             Button {
                 showingInfoSheet = true
             } label: {
-                VStack(spacing: 1.5) {
+                VStack(spacing: 1) {
                     Text(datePillPrimaryString(from: record.createdAt))
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
@@ -154,9 +154,9 @@ public struct ArtworkDetailPreviewView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.75))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .detailLiquidGlassCapsule(horizontalPadding: 0)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 5)
+                .detailLiquidGlassCapsule()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("作品資訊")
@@ -390,7 +390,6 @@ public struct ArtworkDetailPreviewView: View {
     private func toolbarButtons(record: ArtworkRecord) -> some View {
         let iconFontSize = ChromeMetrics.iconPointSize
         let pillHeight = ChromeMetrics.circle
-        let centerButtonWidth = ChromeMetrics.circle
 
         return HStack(alignment: .center) {
             // 左側獨立圓形按鈕：導出 (Share / Export)
@@ -408,8 +407,8 @@ public struct ArtworkDetailPreviewView: View {
 
             Spacer()
 
-            // 中央膠囊：只保留【愛心】跟【資訊】
-            HStack(spacing: 4) {
+            // 中央膠囊：只保留【愛心】跟【資訊】(兩端留白縮小半徑距離)
+            HStack(spacing: 2) {
                 // 愛心 / 收藏 (Favorite)
                 Button {
                     toggleFavorite(record)
@@ -418,7 +417,7 @@ public struct ArtworkDetailPreviewView: View {
                         .font(.system(size: iconFontSize, weight: .medium))
                         .foregroundStyle(record.isFavorite ? .pink : .white)
                         .symbolEffect(.bounce, value: record.isFavorite)
-                        .frame(width: centerButtonWidth, height: pillHeight)
+                        .frame(width: 38, height: pillHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -432,16 +431,15 @@ public struct ArtworkDetailPreviewView: View {
                     Image(systemName: showingInfoSheet ? "info.circle.fill" : "info.circle")
                         .font(.system(size: iconFontSize, weight: .medium))
                         .foregroundStyle(.white)
-                        .frame(width: centerButtonWidth, height: pillHeight)
+                        .frame(width: 38, height: pillHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("資訊")
                 .accessibilityIdentifier("artwork_detail_info_button")
             }
-            .padding(.horizontal, 4)
             .frame(height: pillHeight)
-            .detailLiquidGlassCapsule()
+            .detailLiquidGlassCapsule(horizontalPadding: 0)
 
             Spacer()
 
