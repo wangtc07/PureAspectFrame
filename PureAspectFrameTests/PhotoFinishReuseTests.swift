@@ -182,7 +182,6 @@ struct PhotoFinishReuseTests {
         let grainedFlat = try #require(grained(flat, size: 54, strength: 98))
 
         // 1. 各向同性與無軸向條紋感（Isotropic & No Directional Streaks）：
-        // 水平與垂直方向相關性必須完全對稱（無單一軸向垂直或水平拉條紋）
         let corrH1 = directionalCorrelation(grainedFlat, dx: 1, dy: 0)
         let corrV1 = directionalCorrelation(grainedFlat, dx: 0, dy: 1)
         let corrH2 = directionalCorrelation(grainedFlat, dx: 2, dy: 0)
@@ -190,37 +189,42 @@ struct PhotoFinishReuseTests {
         #expect(abs(corrH1 - corrV1) < 0.025)
         #expect(abs(corrH2 - corrV2) < 0.025)
 
-        // 2. 充足的最黑與最白顆粒深度層次（對標圖 4 VSCO 局部截圖）：
-        // - 中灰牆面 (level 0.45) 在 strength 81, size 30 下，最亮與最暗顆粒的動態跨度 (P99 - P1) 應 >= 66（如圖 4 VSCO 的 70 階跨度），
-        //   且深色顆粒（比基底暗 20 階以上的暗核）比例 >= 9%，避免看起來只有淺色浮點而缺乏深色層次
+        // 2. 充足的最黑與最白對比，同時保有豐富的中間過渡調（對標 VSCO 圖 4 的三階灰階質感，避免二值化過多深黑點）：
+        // - 在 strength 81, size 30 下，整體強度貼近 16:01 版本的溫和感（MAD 介於 7.2 ~ 10.5），但具備深淺顆粒極端值對比（P99 - P1 >= 44）
+        // - 中間調顆粒佔比（距離均值 ±8 階內）>= 44%，且極端深黑顆粒（低於均值 22 階以上）佔比控制在 1.2% ~ 5.5% 之間，不讓深色噪點過多泛濫
         PhotoFinish.resetReuseCache()
         let wallAt81 = try #require(grained(flatGray(width: 120, height: 120, level: 0.45), size: 30, strength: 81))
-        #expect(percentileSpan(wallAt81, low: 0.01, high: 0.99) >= 66.0)
-        #expect(darkCoreFraction(wallAt81, baseLevel: 0.45, dropAtLeast: 20.0) >= 0.09)
-        // 必須包含明顯深於亮部上揚幅度的暗核（最深顆粒下壓幅度 >= 最亮顆粒上提幅度的 1.05 倍）
-        #expect(darkDropOverBrightLiftRatio(wallAt81, baseLevel: 0.45) >= 1.05)
+        let wallMAD = meanAbsoluteDeviation(wallAt81, from: 0.45)
+        #expect(wallMAD >= 7.2 && wallMAD <= 10.5)
+        #expect(percentileSpan(wallAt81, low: 0.01, high: 0.99) >= 44.0)
+        #expect(midtoneGrainFraction(wallAt81, baseLevel: 0.45, within: 8.0) >= 0.44)
+        let extremeDark = darkCoreFraction(wallAt81, baseLevel: 0.45, dropAtLeast: 22.0)
+        #expect(extremeDark >= 0.012 && extremeDark <= 0.055)
 
-        // 3. 深色區域與中間調區域的對比均衡：
-        // 深色區域 (level 0.16) 振幅仍低於中灰牆面（<= 0.75 倍），確保暗部不會爆出刺眼白點
+        // 3. 高光（膚色/亮部 level 0.80）與暗部/中灰的明顯區隔：
+        // 在預設高光 (highlight=15, shadow=100, strength=81) 下，亮膚色 (level 0.80) 的噪點必須明顯比中灰牆面輕柔許多（MAD <= 中灰的 0.36 倍）
+        PhotoFinish.resetReuseCache()
+        let brightSkin = try #require(grained(flatGray(width: 96, height: 96, level: 0.80), size: 30, strength: 81))
+        let skinMAD = meanAbsoluteDeviation(brightSkin, from: 0.80)
+        #expect(skinMAD <= wallMAD * 0.36)
+
+        // 4. 深色區域與中間調區域的對比均衡：
         PhotoFinish.resetReuseCache()
         let shadowRegion = try #require(grained(flatGray(width: 96, height: 96, level: 0.16), size: 54, strength: 98))
         PhotoFinish.resetReuseCache()
         let midWall = try #require(grained(flatGray(width: 96, height: 96, level: 0.48), size: 54, strength: 98))
         let shadowDev = meanAbsoluteDeviation(shadowRegion, from: 0.16)
         let midDev = meanAbsoluteDeviation(midWall, from: 0.48)
-        #expect(shadowDev <= midDev * 0.75)
-        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 13.5)
+        #expect(shadowDev <= midDev * 0.78)
+        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 11.5)
     }
 
-    private func darkDropOverBrightLiftRatio(_ image: CGImage, baseLevel: Double) -> Double {
-        let sorted = reds(image).map { Double($0) }.sorted()
-        guard !sorted.isEmpty else { return 0 }
+    private func midtoneGrainFraction(_ image: CGImage, baseLevel: Double, within: Double) -> Double {
         let base = baseLevel * 255.0
-        let p1 = sorted[min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * 0.01).rounded())))]
-        let p99 = sorted[min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * 0.99).rounded())))]
-        let darkDrop = max(0, base - p1)
-        let brightLift = max(0.001, p99 - base)
-        return darkDrop / brightLift
+        let samples = reds(image).map { Double($0) }
+        guard !samples.isEmpty else { return 0 }
+        let count = samples.filter { abs($0 - base) <= within }.count
+        return Double(count) / Double(samples.count)
     }
 
     private func percentileSpan(_ image: CGImage, low: Double, high: Double) -> Double {

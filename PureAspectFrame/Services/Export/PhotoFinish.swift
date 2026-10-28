@@ -245,21 +245,23 @@ nonisolated enum PhotoFinish {
         let strength = Float(min(1, max(0, settings.strength / 100)))
         let shadow = Float(min(1, max(0, settings.shadow / 100)))
         let highlight = Float(min(1, max(0, settings.highlight / 100)))
-        let midtone = shadow * 0.78 + highlight * 0.22
+        // 中間調銜接權重：避免暗部滑桿過度灌入亮部，保持高光與暗部清晰可辨的落差
+        let midtone = shadow * 0.56 + highlight * 0.44
 
         // 顆粒基礎尺寸：使用雙層旋轉各向同性核，在平坦區域呈現如 VSCO 般均勻細膩且無方向性條紋的底片粒子
-        let baseScale = 1.15 + amount * 0.75
-        let fineScale = max(0.82, baseScale * 0.58)
-        let jitter = (0.08 + amount * 0.22) * strength
+        let baseScale = 1.18 + amount * 0.78
+        let fineScale = max(0.84, baseScale * 0.58)
+        let jitter = (0.07 + amount * 0.20) * strength
         let seed = UInt32(truncatingIfNeeded: width &* 19 &+ height &* 7 &+ 11)
-        let chroma: Float = 0.04
+        let chroma: Float = 0.035
 
         for y in 0..<height {
             let fy = Float(y)
             for x in 0..<width {
                 let fx = Float(x)
 
-                // 1. 旋轉雙頻段各向同性底片顆粒場（36.87° 與 -53.13° 交錯晶格，消除垂直與水平共線痕跡）
+                // 1. 旋轉雙頻段各向同性底片顆粒場（36.87° 與 -53.13° 交錯晶格 + 高斯微粒）
+                // 藉由三層獨立零均值雜訊合成自然鐘型（Bell-shaped）灰階分布，提供豐富的中間調噪點，同時在波峰/波谷保有最白與最黑對比
                 let rx = (fx * 0.8 - fy * 0.6) / baseScale
                 let ry = (fx * 0.6 + fy * 0.8) / baseScale
                 let fx2 = (fx * 0.6 + fy * 0.8) / fineScale + 37.2
@@ -268,7 +270,7 @@ nonisolated enum PhotoFinish {
                 let primaryGrain = isotropicKernelNoise(rx, ry, seed: seed)
                 let secondaryGrain = isotropicKernelNoise(fx2, fy2, seed: seed &+ 17)
                 let microGrain = gaussianPair(x, y, seed &+ 3).0
-                let rawGrain = primaryGrain * 0.60 + secondaryGrain * 0.28 + microGrain * 0.12
+                let rawGrain = primaryGrain * 0.54 + secondaryGrain * 0.32 + microGrain * 0.14
                 let grain = softContrastGrain(rawGrain)
 
                 // 2. UV 微位移採樣：讓銳利邊緣微微融入顆粒，不產生波浪扭曲
@@ -280,19 +282,20 @@ nonisolated enum PhotoFinish {
                     y: fy + secondaryGrain * jitter
                 )
 
-                // 3. 感知均衡的暗部 / 中間調 / 高光響應權重（兼具深邃暗核、強微對比與柔和深色邊界）
+                // 3. 明確區隔的暗部 / 中間調 / 高光響應權重（對標 16:01 commit 的乾淨高光與自然總強度）
                 let luma = sample.0 * 0.299 + sample.1 * 0.587 + sample.2 * 0.114
-                // 放寬暗部 toe 曲線（0.01 ~ 0.26 平滑漸入），避免深黑背景爆出刺眼白點，同時在中間調灰牆完全釋放顆粒微對比
-                let toe = smoothstep(0.01, 0.26, luma)
-                let shoulder = 1.0 - smoothstep(0.88, 1.0, luma)
-                let shadowMask = toe * pow(max(0, 1.0 - luma), 1.45)
-                let highMask = shoulder * pow(luma, 2.0)
-                let midMask = max(0, 1.0 - pow(max(0, 1.0 - luma), 1.8) - highMask) * smoothstep(0.05, 0.22, luma)
+                let toe = smoothstep(0.01, 0.25, luma)
+                let shoulder = 1.0 - smoothstep(0.86, 0.99, luma)
 
-                let zonalWeight = (shadowMask * shadow * 0.78 + midMask * midtone * 1.18 + highMask * highlight * 0.58)
-                let gain = zonalWeight * strength * 0.92
+                // 暗部與中間調在高光區（luma > 0.58，如明亮膚色與白衣）迅速收斂，確保高光滑桿能獨立控制亮部顆粒強弱
+                let shadowMask = toe * pow(max(0, 1.0 - luma), 2.2)
+                let midBell = smoothstep(0.06, 0.34, luma) * (1.0 - smoothstep(0.46, 0.78, luma))
+                let highMask = shoulder * smoothstep(0.48, 0.85, luma)
 
-                // 4. 極低色偏與銀鹽光學密度軟疊加（強化深色顆粒暗核層次與最黑/最白對比）
+                let zonalWeight = shadowMask * shadow * 0.82 + midBell * midtone * 0.92 + highMask * highlight * 0.52
+                let gain = zonalWeight * strength * 0.74
+
+                // 4. 極低色偏與銀鹽光學密度軟疊加
                 let chromaPair = gaussianPair(x &+ 13, y &+ 29, seed &+ 41)
                 let gChroma = grain * (1.0 - chroma) + chromaPair.0 * chroma
                 let bChroma = grain * (1.0 - chroma) + chromaPair.1 * chroma
@@ -307,25 +310,22 @@ nonisolated enum PhotoFinish {
     }
 
     private static func softContrastGrain(_ noise: Float) -> Float {
-        // S 型微對比展開並賦予銀鹽吸光暗核偏重：使負向暗點更紮實深邃、正向亮點清晰，重現 VSCO 豐富的深淺顆粒層次
-        let scaled = noise * 1.48
-        let sCurve = scaled / sqrt(1.0 + scaled * scaled * 0.38)
-        return sCurve < 0 ? sCurve * 1.18 : sCurve * 1.02
+        // 保持自然高斯鐘型分布（保留充足的中間調灰階顆粒，不把輕微顆粒推成死黑/死白），
+        // 僅對峰值處做輕柔展開以拉開最黑與最白顆粒的動態上限
+        let absVal = abs(noise)
+        let peakBoost = 1.0 + 0.24 * smoothstep(0.35, 1.15, absVal)
+        let shaped = noise * 1.12 * peakBoost
+        let clamped = shaped / (1.0 + abs(shaped) * 0.22)
+        // 微幅平衡負向暗點，避免深色噪點佔比過高
+        return clamped < 0 ? clamped * 1.03 : clamped
     }
 
     private static func filmTint(_ base: Float, _ grain: Float, _ gain: Float, luma: Float) -> UInt8 {
-        // 保持深色區正向亮點阻尼（不突兀），同時拉開中灰與明暗顆粒的對比跨度（P99 - P1 達 VSCO 同級 ~70 階）
-        let color = min(1.24, 0.66 + 0.34 * base / max(luma, 0.14))
-        let toneEnvelope = 0.22 + 0.88 * sqrt(max(0.02, luma)) * (1.0 - 0.30 * luma)
-        let asymmetricDamp: Float
-        if luma < 0.26 {
-            let t = luma / 0.26
-            asymmetricDamp = grain > 0 ? (0.48 + 0.52 * t) : (0.76 + 0.24 * t)
-        } else {
-            // 中間調與亮部賦予深色銀鹽暗點更立體的下沉力道，解決「只有淺色噪點、缺乏深色層次」的問題
-            asymmetricDamp = grain < 0 ? 1.12 : 1.0
-        }
-        let delta = grain * gain * 0.64 * color * toneEnvelope * asymmetricDamp
+        // 對標 16:01 版本的整體強度手感，並壓抑深暗部正向白點與亮膚色過強顆粒
+        let color = min(1.20, 0.68 + 0.32 * base / max(luma, 0.14))
+        let toneEnvelope = 0.24 + 0.76 * sqrt(max(0.02, luma)) * (1.0 - 0.38 * luma)
+        let asymmetricDamp: Float = (grain > 0 && luma < 0.26) ? (0.55 + 0.45 * (luma / 0.26)) : 1.0
+        let delta = grain * gain * 0.54 * color * toneEnvelope * asymmetricDamp
         let lifted = base + delta
         return UInt8(min(255, max(0, (lifted * 255).rounded())))
     }
