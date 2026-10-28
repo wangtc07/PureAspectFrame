@@ -187,6 +187,14 @@ private extension View {
 }
 
 public extension View {
+    func detailLiquidGlassCircle(size: CGFloat = ChromeMetrics.circle) -> some View {
+        liquidGlassCircle(size: size, fallbackStroke: .white)
+    }
+
+    func detailLiquidGlassCapsule(interactive: Bool = true) -> some View {
+        liquidGlassCapsule(interactive: interactive, fallbackStroke: .white)
+    }
+
     func liquidGlassCircle(
         size: CGFloat = ChromeMetrics.circle,
         ink: ChromeInk? = nil,

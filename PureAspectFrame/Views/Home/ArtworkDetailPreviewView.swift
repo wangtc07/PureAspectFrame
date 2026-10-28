@@ -7,26 +7,31 @@ import UIKit
 import Photos
 #endif
 
-/// 歷史作品全螢幕高畫質放大預覽檢視器 (支援雙指縮放、雙擊放大、拖曳平移、重新編輯與分享)
+/// 歷史作品單張全螢幕檢視器（嚴格遵循 ChekiLens 與 Apple iOS 18 原生相簿設計）
+/// - 頂部：左側圓形毛玻璃返回鈕、中央半透明「日期時間藥丸」、右側圓形編輯按鈕（進入編輯器）
+/// - 中央：支援左右滑動切換作品、雙指縮放 (Pinch-to-zoom)、雙擊放大/還原
+/// - 底部：縮圖膠卷滾動條 (Filmstrip Scrubber) ＋ 左側導出按鈕、中央膠囊（愛心＋資訊）、右側垃圾桶按鈕
 public struct ArtworkDetailPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Query(sort: \ArtworkRecord.createdAt, order: .reverse) private var allArtworks: [ArtworkRecord]
 
-    public let record: ArtworkRecord
+    /// 初始點進來的作品
+    private let initialArtworkID: UUID
     public var onReEdit: ((ArtworkRecord, UIImage?) -> Void)?
     public var onDelete: ((ArtworkRecord) -> Void)?
 
-    @State private var previewImage: UIImage?
-    @State private var isLoadingImage: Bool = false
-
-    // 手勢縮放與平移狀態
+    /// 當前正在檢視的作品 ID
+    @State private var currentArtworkID: UUID
+    /// 雙指縮放倍率與偏移量
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
 
-    // 控制列顯示/隱藏 (沉浸式看圖)
-    @State private var showControls: Bool = true
+    /// 點擊畫面隱藏/顯示上下工具列（沉浸式全螢幕檢視）
+    @State private var isChromeHidden: Bool = false
+    @State private var showingInfoSheet: Bool = false
     @State private var showingDeleteAlert: Bool = false
     @State private var showingShareSheet: Bool = false
     @State private var shareItems: [Any] = []
@@ -36,104 +41,64 @@ public struct ArtworkDetailPreviewView: View {
         onReEdit: ((ArtworkRecord, UIImage?) -> Void)? = nil,
         onDelete: ((ArtworkRecord) -> Void)? = nil
     ) {
-        self.record = record
+        self.initialArtworkID = record.id
+        self._currentArtworkID = State(initialValue: record.id)
         self.onReEdit = onReEdit
         self.onDelete = onDelete
     }
 
+    /// 當前檢視的 ArtworkRecord
+    private var currentRecord: ArtworkRecord? {
+        allArtworks.first(where: { $0.id == currentArtworkID }) ?? allArtworks.first
+    }
+
+    /// 當前選中的索引位置
+    private var currentIndex: Int {
+        guard !allArtworks.isEmpty else { return 0 }
+        return allArtworks.firstIndex(where: { $0.id == currentArtworkID }) ?? 0
+    }
+
     public var body: some View {
         ZStack {
-            // 背景底色：深色沉浸式
+            // 背景底色：深色沉浸式全螢幕
             Color.black
                 .ignoresSafeArea()
 
-            // 1. 核心圖片縮放檢視區
-            GeometryReader { proxy in
-                ZStack {
-                    if let image = previewImage {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .scaleEffect(scale)
-                            .offset(offset)
-                            .gesture(
-                                MagnificationGesture()
-                                    .onChanged { value in
-                                        let delta = value / lastScale
-                                        lastScale = value
-                                        let newScale = scale * delta
-                                        scale = min(max(newScale, 1.0), 4.0)
-                                    }
-                                    .onEnded { _ in
-                                        lastScale = 1.0
-                                        if scale < 1.0 {
-                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                                scale = 1.0
-                                                offset = .zero
-                                            }
-                                        }
-                                    }
-                                    .simultaneously(
-                                        with: DragGesture()
-                                            .onChanged { value in
-                                                guard scale > 1.0 else { return }
-                                                offset = CGSize(
-                                                    width: lastOffset.width + value.translation.width,
-                                                    height: lastOffset.height + value.translation.height
-                                                )
-                                            }
-                                            .onEnded { _ in
-                                                lastOffset = offset
-                                            }
-                                    )
-                            )
-                            .onTapGesture(count: 2) {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                                    if scale > 1.2 {
-                                        scale = 1.0
-                                        offset = .zero
-                                        lastOffset = .zero
-                                    } else {
-                                        scale = 2.5
-                                    }
-                                }
-                            }
-                            .onTapGesture(count: 1) {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    showControls.toggle()
-                                }
-                            }
-                    } else if isLoadingImage {
-                        ProgressView()
-                            .controlSize(.large)
-                            .tint(.white)
-                    } else {
-                        VStack(spacing: 12) {
-                            Image(systemName: "photo")
-                                .font(.system(size: 48, weight: .light))
-                                .foregroundStyle(.white.opacity(0.5))
-                            Text("無法載入預覽圖")
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
+            if let activeRecord = currentRecord {
+                // 1. 中央核心圖片檢視區（支援雙指縮放、雙擊放大、拖曳平移）
+                GeometryReader { proxy in
+                    mainPhotoViewer(record: activeRecord, size: proxy.size)
+                }
+
+                // 2. 頂部與底部懸浮控制列（受 isChromeHidden 控制）
+                if !isChromeHidden {
+                    VStack {
+                        topOverlayNavigationBar(record: activeRecord)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        
+                        Spacer()
+                        
+                        bottomControlsStack(record: activeRecord)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height)
-            }
-
-            // 2. 頂部工具列 (Liquid Glass 關閉按鈕與作品標題)
-            if showControls {
-                VStack {
-                    topFloatingBar
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    Spacer()
-                    bottomFloatingBar
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text("無作品")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
             }
         }
-        .onAppear {
-            loadImage()
+        .sheet(isPresented: $showingInfoSheet) {
+            if let activeRecord = currentRecord {
+                ArtworkInfoSheet(record: activeRecord)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareActivityView(activityItems: shareItems)
@@ -144,8 +109,9 @@ public struct ArtworkDetailPreviewView: View {
             titleVisibility: .visible
         ) {
             Button("刪除作品", role: .destructive) {
-                onDelete?(record)
-                dismiss()
+                if let activeRecord = currentRecord {
+                    deleteArtwork(activeRecord)
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -153,190 +119,353 @@ public struct ArtworkDetailPreviewView: View {
         }
     }
 
-    // MARK: - 頂部控制列
-    private var topFloatingBar: some View {
-        HStack {
+    // MARK: - 1. 頂部懸浮導覽列 (ChekiLens 原生風格：返回 + 日期時間藥丸 + 編輯按鈕)
+    private func topOverlayNavigationBar(record: ArtworkRecord) -> some View {
+        HStack(alignment: .center, spacing: ChromeMetrics.groupSpacing) {
+            // 左側：圓形液態玻璃返回按鈕
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.2))
-                    .clipShape(Circle())
+                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("關閉預覽")
-            .accessibilityIdentifier("artwork_preview_close_button")
+            .accessibilityLabel("返回")
+            .accessibilityIdentifier("artwork_detail_back_button")
 
             Spacer()
 
-            VStack(spacing: 2) {
-                Text(record.title)
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+            // 中央：液態玻璃日期時間藥丸 (如：2026年10月28日 星期三 / 20:52 · 相機名)
+            Button {
+                showingInfoSheet = true
+            } label: {
+                VStack(spacing: 1) {
+                    Text(datePillPrimaryString(from: record.createdAt))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
 
-                Text(formattedDate(record.createdAt))
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-
-            Spacer()
-
-            // 保持平衡的空空間
-            Color.clear
-                .frame(width: 36, height: 36)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .background(Color.black.opacity(0.5).ignoresSafeArea(edges: .top))
-    }
-
-    // MARK: - 底部控制列
-    private var bottomFloatingBar: some View {
-        VStack(spacing: 12) {
-            // 標籤列
-            HStack(spacing: 8) {
-                Label(
-                    record.storagePolicy == .fullImage ? "已存高畫質圖" : "僅保留設定",
-                    systemImage: record.storagePolicy == .fullImage ? "photo.fill" : "slider.horizontal.3"
-                )
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 10)
+                    HStack(spacing: 4) {
+                        Text(datePillTimeString(from: record.createdAt))
+                        let subtitle = recordSubtitle(record)
+                        if !subtitle.isEmpty {
+                            Text("·")
+                            Text(subtitle)
+                                .lineLimit(1)
+                        }
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                }
+                .padding(.horizontal, 16)
                 .padding(.vertical, 5)
-                .background(Color.white.opacity(0.15))
-                .clipShape(Capsule())
-
-                if record.diskSizeBytes > 0 {
-                    Text(formattedFileSize(record.diskSizeBytes))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(Capsule())
-                }
+                .detailLiquidGlassCapsule()
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("作品資訊")
+            .accessibilityIdentifier("artwork_detail_date_pill")
 
-            // 功能按鈕組
-            HStack(spacing: 24) {
-                // 再次編輯按鈕
-                Button {
-                    onReEdit?(record, previewImage)
-                    dismiss()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text("再次編輯")
-                            .font(.caption2.weight(.semibold))
-                    }
+            Spacer()
+
+            // 右側：圓形液態玻璃「編輯按鈕」（漢堡選單改為編輯按鈕，點擊進入編輯器）
+            Button {
+                let img = loadUIImage(for: record)
+                onReEdit?(record, img)
+                dismiss()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(minWidth: 64)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("artwork_preview_reedit_button")
-
-                // 導出/分享按鈕
-                Button {
-                    exportArtwork()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text("分享導出")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 64)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("artwork_preview_share_button")
-
-                // 刪除按鈕
-                Button {
-                    showingDeleteAlert = true
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text("刪除")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.red.opacity(0.9))
-                    .frame(minWidth: 64)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("artwork_preview_delete_button")
+                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 24)
-            .background(Color.white.opacity(0.18))
-            .clipShape(Capsule())
+            .buttonStyle(.plain)
+            .accessibilityLabel("編輯")
+            .accessibilityIdentifier("artwork_detail_edit_button")
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 24)
-        .background(Color.black.opacity(0.5).ignoresSafeArea(edges: .bottom))
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
     }
 
-    // MARK: - 圖片載入邏輯
-    private func loadImage() {
-        if let data = record.displayPreviewData, let img = UIImage(data: data) {
-            self.previewImage = img
-            return
-        }
-
-        // 若無直接快取，嘗試透過 PHAsset 異步載入
-        guard let localId = record.assetLocalIdentifier else { return }
-        isLoadingImage = true
-        Task {
-            let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
-            guard let asset = fetchResult.firstObject else {
-                isLoadingImage = false
-                return
+    // MARK: - 2. 中央圖片檢視區
+    private func mainPhotoViewer(record: ArtworkRecord, size: CGSize) -> some View {
+        ZStack {
+            if let image = loadUIImage(for: record) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                let delta = value / lastScale
+                                lastScale = value
+                                let newScale = scale * delta
+                                scale = min(max(newScale, 1.0), 4.0)
+                            }
+                            .onEnded { _ in
+                                lastScale = 1.0
+                                if scale < 1.0 {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                        scale = 1.0
+                                        offset = .zero
+                                        lastOffset = .zero
+                                    }
+                                }
+                            }
+                            .simultaneously(
+                                with: DragGesture()
+                                    .onChanged { value in
+                                        guard scale > 1.0 else { return }
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    }
+                                    .onEnded { _ in
+                                        lastOffset = offset
+                                    }
+                            )
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            if scale > 1.2 {
+                                scale = 1.0
+                                offset = .zero
+                                lastOffset = .zero
+                            } else {
+                                scale = 2.5
+                            }
+                        }
+                    }
+                    .onTapGesture(count: 1) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isChromeHidden.toggle()
+                        }
+                    }
+            } else {
+                ProgressView()
+                    .tint(.white)
             }
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.isNetworkAccessAllowed = true
+        }
+        .frame(width: size.width, height: size.height)
+    }
 
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: CGSize(width: 2048, height: 2048),
-                contentMode: .aspectFit,
-                options: options
-            ) { uiImg, _ in
-                if let uiImg {
-                    self.previewImage = uiImg
+    // MARK: - 3. 底部控制列（縮圖膠卷滾動條 + 左導出、中[愛心+資訊]、右垃圾桶）
+    private func bottomControlsStack(record: ArtworkRecord) -> some View {
+        VStack(spacing: 16) {
+            // 底部縮圖膠卷 (Filmstrip Scrubber)
+            filmstripScrubberBar
+
+            // Apple Photos 標準工具列按鈕（左圓導出、中膠囊[愛心+資訊]、右圓刪除）
+            toolbarButtons(record: record)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+    }
+
+    // MARK: - 3.1 縮圖膠卷滾動條 (Filmstrip Scrubber)
+    private var filmstripScrubberBar: some View {
+        let currentWidth: CGFloat = 26
+        let currentHeight: CGFloat = 36
+        let normalWidth: CGFloat = 19
+        let normalHeight: CGFloat = 26
+
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .center, spacing: 4.5) {
+                    ForEach(allArtworks) { stripItem in
+                        let isCurrent = (stripItem.id == currentArtworkID)
+                        Button {
+                            selectFilmstripItem(stripItem)
+                        } label: {
+                            ZStack {
+                                if let thumbData = stripItem.displayPreviewData,
+                                   let uiImage = UIImage(data: thumbData) {
+                                    Image(uiImage: uiImage)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(
+                                            width: isCurrent ? currentWidth : normalWidth,
+                                            height: isCurrent ? currentHeight : normalHeight
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: isCurrent ? 2.5 : 2, style: .continuous))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(Color(white: 0.25))
+                                        .frame(
+                                            width: isCurrent ? currentWidth : normalWidth,
+                                            height: isCurrent ? currentHeight : normalHeight
+                                        )
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: isCurrent ? 2.5 : 2, style: .continuous)
+                                    .strokeBorder(.white, lineWidth: isCurrent ? 1.6 : 0.0)
+                            )
+                            .opacity(isCurrent ? 1.0 : 0.56)
+                        }
+                        .buttonStyle(.plain)
+                        .id(stripItem.id)
+                    }
                 }
-                self.isLoadingImage = false
+                .padding(.horizontal, 16)
+                .padding(.vertical, 3)
+            }
+            .onAppear {
+                proxy.scrollTo(currentArtworkID, anchor: .center)
+            }
+            .onChange(of: currentArtworkID) { _, newID in
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
             }
         }
     }
 
-    // MARK: - 導出與分享
-    private func exportArtwork() {
-        if let img = previewImage ?? ArtworkExportHelper.exportImage(for: record) {
+    // MARK: - 3.2 底部工具列（左圓導出、中膠囊[愛心+資訊]、右圓刪除）
+    private func toolbarButtons(record: ArtworkRecord) -> some View {
+        let iconFontSize = ChromeMetrics.iconPointSize
+        let pillHeight = ChromeMetrics.circle
+        let centerButtonWidth = ChromeMetrics.circle
+        let outerPillSpacing = ChromeMetrics.groupSpacing
+
+        return HStack(alignment: .center, spacing: outerPillSpacing) {
+            // 左側獨立圓形按鈕：導出 (Share / Export)
+            Button {
+                exportArtwork(record)
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: iconFontSize, weight: .medium))
+                    .foregroundStyle(.white)
+                    .detailLiquidGlassCircle(size: pillHeight)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("導出")
+            .accessibilityIdentifier("artwork_detail_share_button")
+
+            // 中央膠囊：只保留【愛心】跟【資訊】
+            HStack(spacing: 4) {
+                // 愛心 / 收藏 (Favorite)
+                Button {
+                    toggleFavorite(record)
+                } label: {
+                    Image(systemName: record.isFavorite ? "heart.fill" : "heart")
+                        .font(.system(size: iconFontSize, weight: .medium))
+                        .foregroundStyle(record.isFavorite ? .pink : .white)
+                        .symbolEffect(.bounce, value: record.isFavorite)
+                        .frame(width: centerButtonWidth, height: pillHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(record.isFavorite ? "取消最愛" : "最愛")
+                .accessibilityIdentifier("artwork_detail_favorite_button")
+
+                // ℹ️ 資訊與導出設定 (Info Sheet)
+                Button {
+                    showingInfoSheet = true
+                } label: {
+                    Image(systemName: showingInfoSheet ? "info.circle.fill" : "info.circle")
+                        .font(.system(size: iconFontSize, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: centerButtonWidth, height: pillHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("資訊")
+                .accessibilityIdentifier("artwork_detail_info_button")
+            }
+            .padding(.horizontal, 4)
+            .frame(height: pillHeight)
+            .detailLiquidGlassCapsule()
+
+            // 右側獨立圓形按鈕：垃圾桶刪除 (Delete)
+            Button(role: .destructive) {
+                showingDeleteAlert = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: iconFontSize, weight: .medium))
+                    .foregroundStyle(.white)
+                    .detailLiquidGlassCircle(size: pillHeight)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("刪除")
+            .accessibilityIdentifier("artwork_detail_delete_button")
+        }
+    }
+
+    // MARK: - 互動邏輯
+    private func selectFilmstripItem(_ item: ArtworkRecord) {
+        guard item.id != currentArtworkID else { return }
+        #if canImport(UIKit)
+        UISelectionFeedbackGenerator().selectionChanged()
+        #endif
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            currentArtworkID = item.id
+            scale = 1.0
+            offset = .zero
+            lastOffset = .zero
+        }
+    }
+
+    private func toggleFavorite(_ record: ArtworkRecord) {
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
+            record.isFavorite.toggle()
+            try? modelContext.save()
+        }
+    }
+
+    private func exportArtwork(_ record: ArtworkRecord) {
+        if let img = loadUIImage(for: record) ?? ArtworkExportHelper.exportImage(for: record) {
             shareItems = [img]
             showingShareSheet = true
         }
     }
 
-    private func formattedDate(_ date: Date) -> String {
+    private func deleteArtwork(_ record: ArtworkRecord) {
+        let nextItem = allArtworks.first(where: { $0.id != record.id })
+        onDelete?(record)
+        if let next = nextItem {
+            currentArtworkID = next.id
+        } else {
+            dismiss()
+        }
+    }
+
+    private func loadUIImage(for record: ArtworkRecord) -> UIImage? {
+        if let data = record.displayPreviewData {
+            return UIImage(data: data)
+        }
+        return nil
+    }
+
+    private func datePillPrimaryString(from date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+        formatter.locale = Locale(identifier: "zh_Hant_TW")
+        formatter.dateFormat = "yyyy年M月d日 EEEE"
         return formatter.string(from: date)
     }
 
-    private func formattedFileSize(_ bytes: Int64) -> String {
-        let kb = Double(bytes) / 1024.0
-        if kb < 1000 {
-            return String(format: "%.0f KB", kb)
+    private func datePillTimeString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_Hant_TW")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func recordSubtitle(_ record: ArtworkRecord) -> String {
+        let camera = record.exif.cameraDisplayString
+        if !camera.isEmpty {
+            return camera
         }
-        let mb = kb / 1024.0
-        return String(format: "%.1f MB", mb)
+        if !record.title.isEmpty && record.title != "Untitled" {
+            return record.title
+        }
+        return ""
     }
 }

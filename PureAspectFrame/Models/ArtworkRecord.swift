@@ -38,6 +38,9 @@ public final class ArtworkRecord {
     /// 佔用硬碟空間大約位元組數 (Bytes)
     public var diskSizeBytes: Int64
     
+    /// 愛心 / 收藏狀態
+    public var isFavorite: Bool = false
+    
     public var createdAt: Date
     
     public init(
@@ -55,6 +58,7 @@ public final class ArtworkRecord {
         batchID: UUID? = nil,
         exifJSON: String? = nil,
         diskSizeBytes: Int64 = 0,
+        isFavorite: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -71,6 +75,7 @@ public final class ArtworkRecord {
         self.batchID = batchID
         self.exifJSON = exifJSON
         self.diskSizeBytes = diskSizeBytes
+        self.isFavorite = isFavorite
         self.createdAt = createdAt
     }
     
@@ -81,6 +86,14 @@ public final class ArtworkRecord {
     /// 依優先順序回傳最適合作為放大的預覽圖（previewImageData -> exportedImageData -> thumbnailData）
     public var displayPreviewData: Data? {
         previewImageData ?? exportedImageData ?? thumbnailData
+    }
+
+    public var exif: ExifMetadata {
+        if let json = exifJSON, let data = json.data(using: .utf8),
+           let meta = try? JSONDecoder().decode(ExifMetadata.self, from: data) {
+            return meta
+        }
+        return ExifMetadata()
     }
 
     public var document: FrameDocument {

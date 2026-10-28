@@ -657,11 +657,34 @@ struct UIWorkflowTests {
             onReEdit: { _, _ in didReEdit = true },
             onDelete: { _ in didDelete = true }
         )
-        #expect(view.record.title == "測試相片")
         view.onReEdit?(record, nil)
         view.onDelete?(record)
         #expect(didReEdit == true)
         #expect(didDelete == true)
+    }
+
+    @Test func testArtworkFavoriteAndExifProperties() throws {
+        var exif = ExifMetadata()
+        exif.make = "Leica"
+        exif.model = "M11"
+        exif.lensModel = "Summilux 35mm"
+        let data = try JSONEncoder().encode(exif)
+        let jsonStr = String(data: data, encoding: .utf8)
+
+        let record = ArtworkRecord(
+            title: "Leica 街拍",
+            exifJSON: jsonStr,
+            isFavorite: false
+        )
+        #expect(record.isFavorite == false)
+        record.isFavorite = true
+        #expect(record.isFavorite == true)
+        #expect(record.exif.make == "Leica")
+        #expect(record.exif.model == "M11")
+        #expect(record.exif.lensModel == "Summilux 35mm")
+
+        let infoSheet = ArtworkInfoSheet(record: record)
+        #expect(infoSheet.record.title == "Leica 街拍")
     }
 }
 

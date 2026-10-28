@@ -337,6 +337,9 @@ public final class EditSession {
             record.thumbnailData = item.thumbnailData
             record.previewImageData = item.previewImageData
             record.diskSizeBytes = Int64((item.thumbnailData?.count ?? 0) + (item.previewImageData?.count ?? 0))
+            if let exif = item.entry.exif, let data = try? JSONEncoder().encode(exif) {
+                record.exifJSON = String(data: data, encoding: .utf8)
+            }
             record.setSnapshot(
                 document: displayedDocument,
                 crops: [entryID: crop(for: entryID)]
