@@ -407,8 +407,8 @@ public struct ArtworkDetailPreviewView: View {
 
             Spacer()
 
-            // 中央膠囊：只保留【愛心】跟【資訊】(兩端留白縮小半徑距離)
-            HStack(spacing: 2) {
+            // 中央膠囊：只保留【愛心】跟【資訊】(兩端留白適度加回一半，保持優美比例)
+            HStack(spacing: 4) {
                 // 愛心 / 收藏 (Favorite)
                 Button {
                     toggleFavorite(record)
@@ -417,7 +417,7 @@ public struct ArtworkDetailPreviewView: View {
                         .font(.system(size: iconFontSize, weight: .medium))
                         .foregroundStyle(record.isFavorite ? .pink : .white)
                         .symbolEffect(.bounce, value: record.isFavorite)
-                        .frame(width: 38, height: pillHeight)
+                        .frame(width: 40, height: pillHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -431,13 +431,14 @@ public struct ArtworkDetailPreviewView: View {
                     Image(systemName: showingInfoSheet ? "info.circle.fill" : "info.circle")
                         .font(.system(size: iconFontSize, weight: .medium))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: pillHeight)
+                        .frame(width: 40, height: pillHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("資訊")
                 .accessibilityIdentifier("artwork_detail_info_button")
             }
+            .padding(.horizontal, 8)
             .frame(height: pillHeight)
             .detailLiquidGlassCapsule(horizontalPadding: 0)
 
