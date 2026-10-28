@@ -41,6 +41,11 @@ public struct HomeView: View {
     @State private var showingFullEditor: Bool = false
     @State private var isQuickImportMode: Bool = false
     
+    // 放大預覽與再次編輯狀態
+    @State private var previewingArtwork: ArtworkRecord? = nil
+    @State private var reEditSession: EditSession? = nil
+    @State private var showingReEditor: Bool = false
+    
     // 多選與批次操作狀態
     @State private var isSelectMode: Bool = false
     @Namespace private var homeChrome
@@ -116,6 +121,22 @@ public struct HomeView: View {
                 ),
                 initialExif: loadedExif
             )
+        }
+        .fullScreenCover(item: $previewingArtwork) { record in
+            ArtworkDetailPreviewView(
+                record: record,
+                onReEdit: { targetRecord, uiImg in
+                    reEditArtwork(targetRecord, image: uiImg)
+                },
+                onDelete: { targetRecord in
+                    deleteSingleArtwork(targetRecord)
+                }
+            )
+        }
+        .fullScreenCover(isPresented: $showingReEditor) {
+            if let session = reEditSession {
+                EditorView(session: session)
+            }
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareActivityView(activityItems: exportItems)
@@ -226,16 +247,9 @@ public struct HomeView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .background(
-            LinearGradient(
-                colors: [
-                    Color(.systemGroupedBackground).opacity(0.85),
-                    Color(.systemGroupedBackground).opacity(0.35),
-                    Color(.systemGroupedBackground).opacity(0.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .top)
+            Color(.systemGroupedBackground)
+                .opacity(0.9)
+                .ignoresSafeArea(edges: .top)
         )
     }
 
@@ -359,7 +373,7 @@ public struct HomeView: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let thumbData = record.thumbnailData,
+                if let thumbData = record.displayPreviewData,
                    let uiImg = UIImage(data: thumbData) {
                     Image(uiImage: uiImg)
                         .resizable()
@@ -393,6 +407,13 @@ public struct HomeView: View {
                 UISelectionFeedbackGenerator().selectionChanged()
                 #endif
                 selectionState.toggle(record.id)
+            } else {
+                previewingArtwork = record
+            }
+        }
+        .task(id: record.id) {
+            if record.thumbnailData == nil {
+                await repairRecordThumbnail(record)
             }
         }
         .contextMenu {
@@ -543,6 +564,81 @@ public struct HomeView: View {
         }
         // ChromeGlassGroup morphs this flag. withAnimation would also scale the checkmark.
         isSelectMode = false
+    }
+    
+    // MARK: - 再次編輯歷史作品
+    private func reEditArtwork(_ record: ArtworkRecord, image: UIImage?) {
+        let cg: CGImage = image?.normalizedCGImage() ?? (record.displayPreviewData.flatMap { UIImage(data: $0)?.normalizedCGImage() }) ?? DemoImageProvider.makeDemoImage()
+        
+        let entry = PhotoEntry(
+            id: record.id,
+            pixelSize: CGSize(width: cg.width, height: cg.height),
+            exif: ExifMetadata(),
+            assetLocalIdentifier: record.assetLocalIdentifier,
+            cgImage: cg
+        )
+        let editSession = EditSession(
+            entries: [entry],
+            document: record.document,
+            batchID: record.batchID ?? UUID()
+        )
+        if let crop = record.crops[record.id] {
+            editSession.editCrop(for: record.id) { $0 = crop }
+        }
+        self.reEditSession = editSession
+        self.showingReEditor = true
+    }
+
+    // MARK: - 歷史作品縮圖自動補齊修復 (Lazy Backfill)
+    private func repairRecordThumbnail(_ record: ArtworkRecord) async {
+        if let exportData = record.exportedImageData,
+           let uiImg = UIImage(data: exportData),
+           let cg = uiImg.normalizedCGImage() {
+            let thumb = ArtworkImageCacheService.makeJPEG(from: cg, maxDimension: 512, compressionQuality: 0.75)
+            let preview = ArtworkImageCacheService.makeJPEG(from: cg, maxDimension: 2048, compressionQuality: 0.82)
+            record.thumbnailData = thumb
+            record.previewImageData = preview
+            record.diskSizeBytes = Int64((thumb?.count ?? 0) + (preview?.count ?? 0))
+            try? modelContext.save()
+            return
+        }
+
+        guard let localId = record.assetLocalIdentifier else { return }
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+        guard let asset = fetchResult.firstObject else { return }
+
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: CGSize(width: 2048, height: 2048),
+                contentMode: .aspectFit,
+                options: options
+            ) { uiImg, _ in
+                if let uiImg, let cg = uiImg.normalizedCGImage() {
+                    let doc = record.document
+                    let crop = record.crops[record.id] ?? .identity
+                    let slices = PhotoFinish.slices(
+                        document: doc,
+                        photo: cg,
+                        crop: crop,
+                        exif: nil
+                    )
+                    if let first = slices.first {
+                        let thumb = ArtworkImageCacheService.makeJPEG(from: first, maxDimension: 512, compressionQuality: 0.75)
+                        let preview = ArtworkImageCacheService.makeJPEG(from: first, maxDimension: 2048, compressionQuality: 0.82)
+                        record.thumbnailData = thumb
+                        record.previewImageData = preview
+                        record.diskSizeBytes = Int64((thumb?.count ?? 0) + (preview?.count ?? 0))
+                        try? self.modelContext.save()
+                    }
+                }
+                continuation.resume()
+            }
+        }
     }
     
     private func loadDemoPhoto(quickImport: Bool = false) {

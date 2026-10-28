@@ -129,6 +129,7 @@ public struct EditorView: View {
     @State private var showingLeaveConfirmation: Bool = false
     @State private var exportItems: [Any] = []
     @State private var isExporting: Bool = false
+    @State private var isSaving: Bool = false
     @State private var keyboardOverlap: CGFloat = 0
     #if canImport(UIKit)
     @State private var keyboardFollow = KeyboardOverlapDriver()
@@ -406,7 +407,58 @@ public struct EditorView: View {
     // MARK: - 頂部導覽列 (E18, E20, 嚴格避讓瀏海與狀態列)
     private func topNavigationBar(safeTop: CGFloat) -> some View {
         HStack(spacing: 12) {
-            // 左上漢堡選單 (預覽、導出、模板、離開)
+            // 最左邊 X 按鈕：關閉，不儲存
+            Button {
+                if session.hasActiveToolDraft {
+                    showingLeaveConfirmation = true
+                } else {
+                    session.leave()
+                    dismiss()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .accessibilityLabel("關閉，不儲存")
+            .accessibilityIdentifier("editor_close_without_saving_button")
+
+            // 還原按鈕 (草稿中停用)
+            Button {
+                session.undo()
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canUndo ? .primary : .secondary)
+            .disabled(!session.canUndo)
+            .accessibilityLabel("還原")
+
+            // 重做按鈕 (草稿中停用)
+            Button {
+                session.redo()
+            } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canRedo ? .primary : .secondary)
+            .disabled(!session.canRedo)
+            .accessibilityLabel("重做")
+
+            Spacer()
+
+            // 圖層按鈕 (打開圖層管理)
+            Button {
+                showingLayerSheet = true
+            } label: {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 17, weight: .semibold))
+            }
+            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .accessibilityLabel("圖層")
+            .accessibilityIdentifier("editor_layer_button")
+
+            // 原本的漢堡菜單 (預覽～模板，放在圖層跟 V 之間)
             Menu {
                 Button {
                     showingSNSPreview = true
@@ -425,59 +477,46 @@ public struct EditorView: View {
                 } label: {
                     Label("模板", systemImage: "square.grid.2x2")
                 }
-
-                Divider()
-
-                Button(role: .destructive) {
-                    if session.hasActiveToolDraft {
-                        showingLeaveConfirmation = true
-                    } else {
-                        session.leave()
-                        dismiss()
-                    }
-                } label: {
-                    Label("離開", systemImage: "xmark.circle")
-                }
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 17, weight: .semibold))
             }
             .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .accessibilityLabel("更多選項")
+            .accessibilityIdentifier("editor_menu_button")
 
-            // 還原按鈕 (草稿中停用)
+            // 最右邊 V 按鈕：確認關閉，儲存目前編輯，但不導出
             Button {
-                session.undo()
+                performSaveAndDismiss()
             } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 15, weight: .semibold))
-            }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canUndo ? .primary : .secondary)
-            .disabled(!session.canUndo)
-
-            // 重做按鈕 (草稿中停用)
-            Button {
-                session.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
-                    .font(.system(size: 15, weight: .semibold))
-            }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canRedo ? .primary : .secondary)
-            .disabled(!session.canRedo)
-
-            Spacer()
-
-            // 右上圖層按鈕 (打開圖層管理)
-            Button {
-                showingLayerSheet = true
-            } label: {
-                Image(systemName: "square.3.layers.3d")
-                    .font(.system(size: 17, weight: .semibold))
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .bold))
             }
             .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .disabled(isSaving)
+            .accessibilityLabel("儲存並關閉")
+            .accessibilityIdentifier("editor_save_and_dismiss_button")
         }
         .padding(.horizontal, 16)
         .padding(.top, safeTop + Self.topBarExtraTopPadding)
         .padding(.bottom, Self.topBarBottomPadding)
+    }
+
+    // MARK: - 儲存並關閉
+    private func performSaveAndDismiss() {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            do {
+                try await session.save(recordingIn: modelContext)
+                session.leave()
+                dismiss()
+            } catch {
+                session.leave()
+                dismiss()
+            }
+            isSaving = false
+        }
     }
 
     // MARK: - 匯出與分享

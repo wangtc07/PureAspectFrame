@@ -619,5 +619,49 @@ struct UIWorkflowTests {
         selection.selectedIDs = [ids[0]]
         #expect(!selection.isAllSelected(of: ids))
     }
+
+    @Test func testArtworkRecordDisplayPreviewDataPriority() {
+        let thumbData = Data([0x01, 0x02])
+        let previewData = Data([0x03, 0x04])
+        let exportedData = Data([0x05, 0x06])
+
+        let recordAll = ArtworkRecord(
+            thumbnailData: thumbData,
+            previewImageData: previewData,
+            exportedImageData: exportedData
+        )
+        #expect(recordAll.displayPreviewData == previewData, "應優先使用 previewImageData")
+
+        let recordNoPreview = ArtworkRecord(
+            thumbnailData: thumbData,
+            previewImageData: nil,
+            exportedImageData: exportedData
+        )
+        #expect(recordNoPreview.displayPreviewData == exportedData, "無 previewImageData 時應回退至 exportedImageData")
+
+        let recordThumbOnly = ArtworkRecord(
+            thumbnailData: thumbData,
+            previewImageData: nil,
+            exportedImageData: nil
+        )
+        #expect(recordThumbOnly.displayPreviewData == thumbData, "僅有 thumbnailData 時應回退至 thumbnailData")
+    }
+
+    @Test func testArtworkDetailPreviewViewInstantiation() {
+        let record = ArtworkRecord(title: "測試相片", thumbnailData: Data([0x01]))
+        var didReEdit = false
+        var didDelete = false
+
+        let view = ArtworkDetailPreviewView(
+            record: record,
+            onReEdit: { _, _ in didReEdit = true },
+            onDelete: { _ in didDelete = true }
+        )
+        #expect(view.record.title == "測試相片")
+        view.onReEdit?(record, nil)
+        view.onDelete?(record)
+        #expect(didReEdit == true)
+        #expect(didDelete == true)
+    }
 }
 

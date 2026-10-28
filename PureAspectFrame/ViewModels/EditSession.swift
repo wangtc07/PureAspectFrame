@@ -242,19 +242,18 @@ public final class EditSession {
         activeDraft = nil
     }
 
-    /// 批次匯出所有照片，全部成功才在同一個交易中 upsert 寫入 SwiftData
-    @discardableResult
-    public func export(
-        _ format: ExportFormat = .sns,
-        recordingIn context: ModelContext,
-        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
-    ) async throws -> [URL] {
-        guard !entries.isEmpty else { return [] }
+    private struct RenderedEntryResult {
+        let entry: PhotoEntry
+        let slices: [CGImage]
+        let thumbnailData: Data?
+        let previewImageData: Data?
+    }
 
-        // 1. 全部相片預先渲染並寫入暫存檔，任何一張失敗立即拋出，不寫入 SwiftData
-        var renderedFileURLs: [URL] = []
-        var renderedSnapshots: [(entry: PhotoEntry, fileURLs: [URL])] = []
-
+    private func renderEntries(
+        format: ExportFormat,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])?
+    ) async throws -> [RenderedEntryResult] {
+        var results: [RenderedEntryResult] = []
         for entry in entries {
             let pixels = entry.cgImage.map {
                 PhotoFinish.pixels(
@@ -286,48 +285,99 @@ public final class EditSession {
                     format: format
                 )
             }
-            guard !slices.isEmpty else {
+            guard let firstSlice = slices.first else {
                 throw ExportError.imageGenerationFailed
             }
 
-            var entryURLs: [URL] = []
-            for slice in slices {
-                let url = try ExportShareService.writeShareJPEG(image: slice, exif: entry.exif)
-                entryURLs.append(url)
-            }
-            renderedFileURLs.append(contentsOf: entryURLs)
-            renderedSnapshots.append((entry: entry, fileURLs: entryURLs))
+            let thumb = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.75)
+            let preview = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.82)
+            results.append(RenderedEntryResult(
+                entry: entry,
+                slices: slices,
+                thumbnailData: thumb,
+                previewImageData: preview
+            ))
         }
+        return results
+    }
 
-        // 2. 全部成功，在同一個交易中執行 upsert
-        for item in renderedSnapshots {
+    private func upsertRecords(
+        from results: [RenderedEntryResult],
+        in context: ModelContext
+    ) throws {
+        for item in results {
             let entryID = item.entry.id
             let descriptor = FetchDescriptor<ArtworkRecord>(
                 predicate: #Predicate<ArtworkRecord> { $0.id == entryID }
             )
             let existing = try context.fetch(descriptor).first
             let record: ArtworkRecord
+            let cameraTitle = item.entry.exif?.cameraDisplayString
+            let defaultTitle = (cameraTitle?.isEmpty == false) ? cameraTitle! : "已儲存作品"
+
             if let found = existing {
                 record = found
+                if record.title == "Untitled" {
+                    record.title = defaultTitle
+                }
             } else {
                 record = ArtworkRecord(
                     id: entryID,
-                    title: "Untitled",
+                    title: defaultTitle,
                     storagePolicy: .settingsOnly,
                     assetLocalIdentifier: item.entry.assetLocalIdentifier,
+                    thumbnailData: item.thumbnailData,
+                    previewImageData: item.previewImageData,
                     batchID: batchID
                 )
                 context.insert(record)
             }
 
             record.batchID = batchID
+            record.thumbnailData = item.thumbnailData
+            record.previewImageData = item.previewImageData
+            record.diskSizeBytes = Int64((item.thumbnailData?.count ?? 0) + (item.previewImageData?.count ?? 0))
             record.setSnapshot(
                 document: displayedDocument,
                 crops: [entryID: crop(for: entryID)]
             )
         }
-
         try context.save()
+    }
+
+    /// 儲存目前編輯至 SwiftData (包含列表縮圖與放大預覽圖)，但不導出分享
+    public func save(
+        recordingIn context: ModelContext,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
+    ) async throws {
+        guard !entries.isEmpty else { return }
+        let results = try await renderEntries(format: .sns, renderSliceHandler: renderSliceHandler)
+        try upsertRecords(from: results, in: context)
+    }
+
+    /// 批次匯出所有照片，全部成功才在同一個交易中 upsert 寫入 SwiftData
+    @discardableResult
+    public func export(
+        _ format: ExportFormat = .sns,
+        recordingIn context: ModelContext,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
+    ) async throws -> [URL] {
+        guard !entries.isEmpty else { return [] }
+
+        // 1. 全部相片預先渲染
+        let results = try await renderEntries(format: format, renderSliceHandler: renderSliceHandler)
+
+        // 2. 寫入暫存檔
+        var renderedFileURLs: [URL] = []
+        for item in results {
+            for slice in item.slices {
+                let url = try ExportShareService.writeShareJPEG(image: slice, exif: item.entry.exif)
+                renderedFileURLs.append(url)
+            }
+        }
+
+        // 3. 全部成功，在同一個交易中執行 upsert
+        try upsertRecords(from: results, in: context)
         return renderedFileURLs
     }
 }

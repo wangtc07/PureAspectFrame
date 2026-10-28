@@ -15,6 +15,10 @@ public final class ArtworkRecord {
     /// 預覽用小縮圖（方便列表秒開）
     @Attribute(.externalStorage)
     public var thumbnailData: Data?
+
+    /// 螢幕預覽用圖（方便全螢幕放大預覽，長邊約 1800~2048px，保留高清細節同時節省空間）
+    @Attribute(.externalStorage)
+    public var previewImageData: Data?
     
     /// 完整渲染完成圖檔（當 policy == .fullImage 時存在）
     @Attribute(.externalStorage)
@@ -43,6 +47,7 @@ public final class ArtworkRecord {
         assetLocalIdentifier: String? = nil,
         bookmarkData: Data? = nil,
         thumbnailData: Data? = nil,
+        previewImageData: Data? = nil,
         exportedImageData: Data? = nil,
         settingsJSON: String = "{}",
         documentJSON: String? = nil,
@@ -58,6 +63,7 @@ public final class ArtworkRecord {
         self.assetLocalIdentifier = assetLocalIdentifier
         self.bookmarkData = bookmarkData
         self.thumbnailData = thumbnailData
+        self.previewImageData = previewImageData
         self.exportedImageData = exportedImageData
         self.settingsJSON = settingsJSON
         self.documentJSON = documentJSON
@@ -70,6 +76,11 @@ public final class ArtworkRecord {
     
     public var storagePolicy: StoragePolicy {
         StoragePolicy(rawValue: storagePolicyRaw) ?? .settingsOnly
+    }
+
+    /// 依優先順序回傳最適合作為放大的預覽圖（previewImageData -> exportedImageData -> thumbnailData）
+    public var displayPreviewData: Data? {
+        previewImageData ?? exportedImageData ?? thumbnailData
     }
 
     public var document: FrameDocument {

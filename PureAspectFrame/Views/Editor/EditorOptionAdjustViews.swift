@@ -85,9 +85,7 @@ struct BorderEdgeLinks {
     }
 
     mutating func unlink(_ edge: PaddingEdge) {
-        groups = groups
-            .map { $0.subtracting([edge]) }
-            .filter { $0.count >= 2 }
+        groups.removeAll { $0.contains(edge) }
     }
 }
 

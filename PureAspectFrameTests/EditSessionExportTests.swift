@@ -82,6 +82,8 @@ struct EditSessionExportTests {
         for record in initialRecords {
             #expect(record.batchID == batchID, "批次內所有作品應共用 batchID")
             #expect(record.id == entry1.id || record.id == entry2.id, "作品 id 應等於 entry id")
+            #expect(record.thumbnailData != nil, "導出作品應自動生成列表縮圖 thumbnailData")
+            #expect(record.previewImageData != nil, "導出作品應自動生成螢幕放大預覽 previewImageData")
         }
 
         // 第二次在同一個 session 再次導出 -> upsert，筆數仍為 2
@@ -101,5 +103,29 @@ struct EditSessionExportTests {
         session.leave()
         let recordsAfterLeave = try context.fetch(FetchDescriptor<ArtworkRecord>())
         #expect(recordsAfterLeave.count == 2)
+    }
+
+    @Test
+    func testSaveWithoutExportCreatesRecordWithThumbnailAndPreview() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let entry = makeEntry()
+        let session = EditSession(entries: [entry])
+
+        // 呼叫 save：儲存目前編輯但不導出（不生成分享 URL，直接寫入 SwiftData）
+        try await session.save(
+            recordingIn: context,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 400, height: 300)]
+            }
+        )
+
+        let records = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(records.count == 1, "save 應在資料庫建立一筆作品紀錄")
+        let saved = try #require(records.first)
+        #expect(saved.id == entry.id)
+        #expect(saved.thumbnailData != nil, "save 應生成 thumbnailData")
+        #expect(saved.previewImageData != nil, "save 應生成 previewImageData")
     }
 }
