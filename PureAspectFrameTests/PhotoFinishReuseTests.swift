@@ -176,6 +176,155 @@ struct PhotoFinishReuseTests {
         #expect(meanAbsoluteDeviation(dark, from: 0.16) > meanAbsoluteDeviation(bright, from: 0.9) * 2)
     }
 
+    @Test func filmGrainIsIsotropicAndBalancedAcrossShadowsAndMidtones() throws {
+        PhotoFinish.resetReuseCache()
+        let flat = flatGray(width: 160, height: 160, level: 0.45)
+        let grainedFlat = try #require(grained(flat, size: 54, strength: 98))
+
+        // 1. 各向同性與無軸向條紋感（Isotropic & No Directional Streaks）：
+        let corrH1 = directionalCorrelation(grainedFlat, dx: 1, dy: 0)
+        let corrV1 = directionalCorrelation(grainedFlat, dx: 0, dy: 1)
+        let corrH2 = directionalCorrelation(grainedFlat, dx: 2, dy: 0)
+        let corrV2 = directionalCorrelation(grainedFlat, dx: 0, dy: 2)
+        #expect(abs(corrH1 - corrV1) < 0.025)
+        #expect(abs(corrH2 - corrV2) < 0.025)
+
+        // 2. 充足的最黑與最白對比，同時保有豐富的中間過渡調（對標 VSCO 圖 4 的三階灰階質感，避免二值化過多深黑點）：
+        // - 在 strength 81, size 30 下，整體強度貼近 16:01 版本的溫和感（MAD 介於 7.2 ~ 10.5），但具備深淺顆粒極端值對比（P99 - P1 >= 44）
+        // - 中間調顆粒佔比（距離均值 ±8 階內）>= 44%，且極端深黑顆粒（低於均值 22 階以上）佔比控制在 1.2% ~ 5.5% 之間，不讓深色噪點過多泛濫
+        PhotoFinish.resetReuseCache()
+        let wallAt81 = try #require(grained(flatGray(width: 120, height: 120, level: 0.45), size: 30, strength: 81))
+        let wallMAD = meanAbsoluteDeviation(wallAt81, from: 0.45)
+        #expect(wallMAD >= 7.2 && wallMAD <= 10.5)
+        #expect(percentileSpan(wallAt81, low: 0.01, high: 0.99) >= 44.0)
+        #expect(midtoneGrainFraction(wallAt81, baseLevel: 0.45, within: 8.0) >= 0.44)
+        let extremeDark = darkCoreFraction(wallAt81, baseLevel: 0.45, dropAtLeast: 22.0)
+        #expect(extremeDark >= 0.012 && extremeDark <= 0.055)
+
+        // 3. 高光（膚色/亮部 level 0.80）與暗部/中灰的明顯區隔：
+        // 在預設高光 (highlight=15, shadow=100, strength=81) 下，亮膚色 (level 0.80) 的噪點必須明顯比中灰牆面輕柔許多（MAD <= 中灰的 0.36 倍）
+        PhotoFinish.resetReuseCache()
+        let brightSkin = try #require(grained(flatGray(width: 96, height: 96, level: 0.80), size: 30, strength: 81))
+        let skinMAD = meanAbsoluteDeviation(brightSkin, from: 0.80)
+        #expect(skinMAD <= wallMAD * 0.36)
+
+        // 4. 深色區域與中間調區域的對比均衡：
+        PhotoFinish.resetReuseCache()
+        let shadowRegion = try #require(grained(flatGray(width: 96, height: 96, level: 0.16), size: 54, strength: 98))
+        PhotoFinish.resetReuseCache()
+        let midWall = try #require(grained(flatGray(width: 96, height: 96, level: 0.48), size: 54, strength: 98))
+        let shadowDev = meanAbsoluteDeviation(shadowRegion, from: 0.16)
+        let midDev = meanAbsoluteDeviation(midWall, from: 0.48)
+        #expect(shadowDev <= midDev * 0.78)
+        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 11.5)
+    }
+
+    private func midtoneGrainFraction(_ image: CGImage, baseLevel: Double, within: Double) -> Double {
+        let base = baseLevel * 255.0
+        let samples = reds(image).map { Double($0) }
+        guard !samples.isEmpty else { return 0 }
+        let count = samples.filter { abs($0 - base) <= within }.count
+        return Double(count) / Double(samples.count)
+    }
+
+    private func percentileSpan(_ image: CGImage, low: Double, high: Double) -> Double {
+        let sorted = reds(image).map { Double($0) }.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        let iLow = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * low).rounded())))
+        let iHigh = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * high).rounded())))
+        return sorted[iHigh] - sorted[iLow]
+    }
+
+    private func darkCoreFraction(_ image: CGImage, baseLevel: Double, dropAtLeast: Double) -> Double {
+        let base = baseLevel * 255.0
+        let samples = reds(image).map { Double($0) }
+        guard !samples.isEmpty else { return 0 }
+        let count = samples.filter { (base - $0) >= dropAtLeast }.count
+        return Double(count) / Double(samples.count)
+    }
+
+    private func directionalCorrelation(_ image: CGImage, dx: Int, dy: Int) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        guard samples.count > 1 else { return 0 }
+        let mean = samples.reduce(0, +) / Double(samples.count)
+        var num = 0.0
+        var den = 0.0
+        let yStart = max(0, -dy)
+        let yEnd = min(height, height - dy)
+        let xStart = max(0, -dx)
+        let xEnd = min(width, width - dx)
+        for y in yStart..<yEnd {
+            for x in xStart..<xEnd {
+                let a = samples[y * width + x] - mean
+                let b = samples[(y + dy) * width + (x + dx)] - mean
+                num += a * b
+                den += a * a
+            }
+        }
+        return den > 0 ? num / den : 0
+    }
+
+    private func patchMeanSpread(_ image: CGImage, patchSize: Int) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        var patchMeans: [Double] = []
+        var y = 0
+        while y + patchSize <= height {
+            var x = 0
+            while x + patchSize <= width {
+                var sum = 0.0
+                for dy in 0..<patchSize {
+                    for dx in 0..<patchSize {
+                        sum += samples[(y + dy) * width + (x + dx)]
+                    }
+                }
+                patchMeans.append(sum / Double(patchSize * patchSize))
+                x += patchSize
+            }
+            y += patchSize
+        }
+        guard patchMeans.count > 1 else { return 0 }
+        let mean = patchMeans.reduce(0, +) / Double(patchMeans.count)
+        let variance = patchMeans.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(patchMeans.count)
+        return variance.squareRoot()
+    }
+
+    private func maxBrightSpike(_ image: CGImage, baseLevel: Double) -> Double {
+        let base = baseLevel * 255.0
+        let samples = reds(image).map { Double($0) }
+        return samples.map { $0 - base }.max() ?? 0
+    }
+
+    private func patchDeviationSpread(_ image: CGImage, patchSize: Int) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        let globalMean = samples.reduce(0, +) / Double(samples.count)
+        var patchDevs: [Double] = []
+        var y = 0
+        while y + patchSize <= height {
+            var x = 0
+            while x + patchSize <= width {
+                var sum = 0.0
+                for dy in 0..<patchSize {
+                    for dx in 0..<patchSize {
+                        sum += abs(samples[(y + dy) * width + (x + dx)] - globalMean)
+                    }
+                }
+                patchDevs.append(sum / Double(patchSize * patchSize))
+                x += patchSize
+            }
+            y += patchSize
+        }
+        guard patchDevs.count > 1 else { return 0 }
+        let meanDev = patchDevs.reduce(0, +) / Double(patchDevs.count)
+        let variance = patchDevs.reduce(0) { $0 + ($1 - meanDev) * ($1 - meanDev) } / Double(patchDevs.count)
+        return variance.squareRoot()
+    }
+
     private func flatGray(width: Int, height: Int, level: CGFloat = 0.5) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(

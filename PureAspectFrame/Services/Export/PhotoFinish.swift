@@ -231,7 +231,10 @@ nonisolated enum PhotoFinish {
         return image(mixed, width: smooth.width, height: smooth.height)
     }
 
-    /// 造點跟著像素自己的顏色。最大點徑是上一版的 60%，只微微帶動邊緣。
+    /// 參考 VSCO Film X 乳劑顆粒結構：
+    /// 1. 雙層 36.87° 旋轉各向同性高斯晶格雜訊（Isotropic Rotated Gaussian Kernel Noise），徹底消除 Perlin 軸向垂直/水平條紋痕跡與低頻斑塊
+    /// 2. 感知均衡的暗部/中間調響應曲線：柔和提升深暗部 toe roll-off 並讓中間調灰牆自然過渡，避免暗部出現突兀刺眼的亮白噪點
+    /// 3. 微小座標擾動（Domain Warping）在邊緣處產生自然顆粒感，同時保持最大位移受控不扭歪照片
     private static func addFilmGrain(_ image: CGImage, settings: FilmGrainSettings) -> CGImage? {
         guard let source = bytes(of: image) else { return image }
         let width = image.width
@@ -242,49 +245,88 @@ nonisolated enum PhotoFinish {
         let strength = Float(min(1, max(0, settings.strength / 100)))
         let shadow = Float(min(1, max(0, settings.shadow / 100)))
         let highlight = Float(min(1, max(0, settings.highlight / 100)))
-        let spacing = 1.0 + amount * 0.39
-        let jitter = amount * strength * 0.35
+        // 中間調銜接權重：避免暗部滑桿過度灌入亮部，保持高光與暗部清晰可辨的落差
+        let midtone = shadow * 0.56 + highlight * 0.44
+
+        // 顆粒基礎尺寸：使用雙層旋轉各向同性核，在平坦區域呈現如 VSCO 般均勻細膩且無方向性條紋的底片粒子
+        let baseScale = 1.18 + amount * 0.78
+        let fineScale = max(0.84, baseScale * 0.58)
+        let jitter = (0.07 + amount * 0.20) * strength
         let seed = UInt32(truncatingIfNeeded: width &* 19 &+ height &* 7 &+ 11)
-        let chroma: Float = 0.14
+        let chroma: Float = 0.035
+
         for y in 0..<height {
+            let fy = Float(y)
             for x in 0..<width {
-                let dot = sharpenedNoise(Float(x) / spacing, Float(y) / spacing, seed: seed)
-                let speck = hashUnit(x, y, seed &+ 3)
-                let grain = dot * 0.82 + speck * 0.18
+                let fx = Float(x)
+
+                // 1. 旋轉雙頻段各向同性底片顆粒場（36.87° 與 -53.13° 交錯晶格 + 高斯微粒）
+                // 藉由三層獨立零均值雜訊合成自然鐘型（Bell-shaped）灰階分布，提供豐富的中間調噪點，同時在波峰/波谷保有最白與最黑對比
+                let rx = (fx * 0.8 - fy * 0.6) / baseScale
+                let ry = (fx * 0.6 + fy * 0.8) / baseScale
+                let fx2 = (fx * 0.6 + fy * 0.8) / fineScale + 37.2
+                let fy2 = (-fx * 0.8 + fy * 0.6) / fineScale + 19.5
+
+                let primaryGrain = isotropicKernelNoise(rx, ry, seed: seed)
+                let secondaryGrain = isotropicKernelNoise(fx2, fy2, seed: seed &+ 17)
+                let microGrain = gaussianPair(x, y, seed &+ 3).0
+                let rawGrain = primaryGrain * 0.54 + secondaryGrain * 0.32 + microGrain * 0.14
+                let grain = softContrastGrain(rawGrain)
+
+                // 2. UV 微位移採樣：讓銳利邊緣微微融入顆粒，不產生波浪扭曲
                 let sample = bilinear(
                     source,
                     width: width,
                     height: height,
-                    x: Float(x) + dot * jitter,
-                    y: Float(y) + speck * jitter
+                    x: fx + primaryGrain * jitter,
+                    y: fy + secondaryGrain * jitter
                 )
+
+                // 3. 明確區隔的暗部 / 中間調 / 高光響應權重（對標 16:01 commit 的乾淨高光與自然總強度）
                 let luma = sample.0 * 0.299 + sample.1 * 0.587 + sample.2 * 0.114
-                let toe = smoothstep(0, 0.05, luma)
-                let shoulder = 1 - smoothstep(0.9, 1, luma)
-                let shadowMask = toe * pow(max(0, 1 - luma), 1.8)
-                let highMask = shoulder * pow(luma, 2)
-                let weight = shadowMask * shadow + highMask * highlight
-                let gain = weight * strength * 0.72
-                let greenNoise = hashUnit(x &+ 17, y &+ 9, seed &+ 11)
-                let blueNoise = hashUnit(x &+ 29, y &+ 5, seed &+ 23)
+                let toe = smoothstep(0.01, 0.25, luma)
+                let shoulder = 1.0 - smoothstep(0.86, 0.99, luma)
+
+                // 暗部與中間調在高光區（luma > 0.58，如明亮膚色與白衣）迅速收斂，確保高光滑桿能獨立控制亮部顆粒強弱
+                let shadowMask = toe * pow(max(0, 1.0 - luma), 2.2)
+                let midBell = smoothstep(0.06, 0.34, luma) * (1.0 - smoothstep(0.46, 0.78, luma))
+                let highMask = shoulder * smoothstep(0.48, 0.85, luma)
+
+                let zonalWeight = shadowMask * shadow * 0.82 + midBell * midtone * 0.92 + highMask * highlight * 0.52
+                let gain = zonalWeight * strength * 0.74
+
+                // 4. 極低色偏與銀鹽光學密度軟疊加
+                let chromaPair = gaussianPair(x &+ 13, y &+ 29, seed &+ 41)
+                let gChroma = grain * (1.0 - chroma) + chromaPair.0 * chroma
+                let bChroma = grain * (1.0 - chroma) + chromaPair.1 * chroma
+
                 let index = (y * width + x) * 4
                 output[index] = filmTint(sample.0, grain, gain, luma: luma)
-                output[index + 1] = filmTint(sample.1, grain * (1 - chroma) + greenNoise * chroma, gain, luma: luma)
-                output[index + 2] = filmTint(sample.2, grain * (1 - chroma) + blueNoise * chroma, gain, luma: luma)
+                output[index + 1] = filmTint(sample.1, gChroma, gain, luma: luma)
+                output[index + 2] = filmTint(sample.2, bChroma, gain, luma: luma)
             }
         }
         return self.image(output, width: width, height: height)
     }
 
-    private static func sharpenedNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
-        let noise = valueNoise(x, y, seed: seed)
-        let magnitude = pow(abs(noise), 0.7)
-        return noise < 0 ? -magnitude : magnitude
+    private static func softContrastGrain(_ noise: Float) -> Float {
+        // 保持自然高斯鐘型分布（保留充足的中間調灰階顆粒，不把輕微顆粒推成死黑/死白），
+        // 僅對峰值處做輕柔展開以拉開最黑與最白顆粒的動態上限
+        let absVal = abs(noise)
+        let peakBoost = 1.0 + 0.24 * smoothstep(0.35, 1.15, absVal)
+        let shaped = noise * 1.12 * peakBoost
+        let clamped = shaped / (1.0 + abs(shaped) * 0.22)
+        // 微幅平衡負向暗點，避免深色噪點佔比過高
+        return clamped < 0 ? clamped * 1.03 : clamped
     }
 
     private static func filmTint(_ base: Float, _ grain: Float, _ gain: Float, luma: Float) -> UInt8 {
-        let color = min(1.8, 0.35 + 0.65 * base / max(luma, 0.06))
-        let lifted = base + grain * gain * 0.62 * color
+        // 對標 16:01 版本的整體強度手感，並壓抑深暗部正向白點與亮膚色過強顆粒
+        let color = min(1.20, 0.68 + 0.32 * base / max(luma, 0.14))
+        let toneEnvelope = 0.24 + 0.76 * sqrt(max(0.02, luma)) * (1.0 - 0.38 * luma)
+        let asymmetricDamp: Float = (grain > 0 && luma < 0.26) ? (0.55 + 0.45 * (luma / 0.26)) : 1.0
+        let delta = grain * gain * 0.54 * color * toneEnvelope * asymmetricDamp
+        let lifted = base + delta
         return UInt8(min(255, max(0, (lifted * 255).rounded())))
     }
 
@@ -294,28 +336,58 @@ nonisolated enum PhotoFinish {
         return t * t * (3 - 2 * t)
     }
 
-    private static func valueNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
-        let x0 = Int(floor(x))
-        let y0 = Int(floor(y))
-        let fx = x - Float(x0)
-        let fy = y - Float(y0)
-        let ux = fx * fx * (3 - 2 * fx)
-        let uy = fy * fy * (3 - 2 * fy)
-        let a = hashUnit(x0, y0, seed)
-        let b = hashUnit(x0 + 1, y0, seed)
-        let c = hashUnit(x0, y0 + 1, seed)
-        let d = hashUnit(x0 + 1, y0 + 1, seed)
-        let top = a + (b - a) * ux
-        let bottom = c + (d - c) * ux
-        return top + (bottom - top) * uy
+    /// 各向同性徑向高斯晶格雜訊（Isotropic Radial Kernel Noise），在 3x3 鄰域以圓對稱權重合成，無軸向條紋
+    private static func isotropicKernelNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
+        let ix = Int(floor(x))
+        let iy = Int(floor(y))
+        let fx = x - Float(ix)
+        let fy = y - Float(iy)
+        var sum: Float = 0
+        var weightSum: Float = 0
+        for dy in -1...1 {
+            for dx in -1...1 {
+                let cx = Float(dx) + 0.5
+                let cy = Float(dy) + 0.5
+                let jitter = hash2D(ix &+ dx, iy &+ dy, seed)
+                let px = cx + jitter.0 * 0.36 - fx
+                let py = cy + jitter.1 * 0.36 - fy
+                let d2 = px * px + py * py
+                if d2 < 2.1 {
+                    let t = 1.0 - d2 / 2.1
+                    let w = t * t * t
+                    sum += jitter.2 * w
+                    weightSum += w
+                }
+            }
+        }
+        return weightSum > 0 ? (sum / sqrt(weightSum)) * 1.35 : 0
     }
 
-    private static func hashUnit(_ x: Int, _ y: Int, _ seed: UInt32) -> Float {
-        var n = UInt32(bitPattern: Int32(truncatingIfNeeded: x)) &* 374761393
-        n &+= UInt32(bitPattern: Int32(truncatingIfNeeded: y)) &* 668265263
-        n &+= seed
-        n = (n ^ (n >> 13)) &* 1274126177
-        return Float(n % 10_000) / 5_000 - 1
+    /// 無方向性 2D 非線性整數雜湊（PCG / Murmur 混合），徹底消除軸向共線與模數截斷偏置
+    private static func hash2D(_ x: Int, _ y: Int, _ seed: UInt32) -> (Float, Float, Float) {
+        var h1 = UInt32(bitPattern: Int32(truncatingIfNeeded: x)) &* 0x85ebca6b
+        var h2 = UInt32(bitPattern: Int32(truncatingIfNeeded: y)) &* 0xc2b2ae35
+        h1 ^= h2 &+ seed &* 0x27d4eb2f
+        h1 = (h1 ^ (h1 >> 16)) &* 0x85ebca6b
+        h1 = (h1 ^ (h1 >> 13)) &* 0xc2b2ae35
+        h1 ^= h1 >> 16
+
+        h2 ^= h1 &* 0x165667b1
+        h2 = (h2 ^ (h2 >> 15)) &* 0x27d4eb2d
+        h2 ^= h2 >> 15
+
+        let h3 = (h1 &* 0x9e3779b1) ^ (h2 >> 1)
+        let scale: Float = 1.0 / 2_147_483_648.0
+        let u1 = Float(Int32(bitPattern: h1)) * scale
+        let u2 = Float(Int32(bitPattern: h2)) * scale
+        let u3 = Float(Int32(bitPattern: h3)) * scale
+        return (u1, u2, u3)
+    }
+
+    private static func gaussianPair(_ x: Int, _ y: Int, _ seed: UInt32) -> (Float, Float) {
+        let h = hash2D(x, y, seed)
+        // 近似高斯分布（Irwin-Hall 零均值對稱合成），消除均勻分布的尖銳邊界
+        return ((h.0 + h.1) * 0.7071, (h.1 + h.2) * 0.7071)
     }
 
     private static func bilinear(
@@ -381,7 +453,7 @@ nonisolated enum PhotoFinish {
 }
 
 /// 只描述中間那張算好的照片。白邊顏色、文字、簽名不在這裡。
-private struct PhotoSlotKey: Equatable {
+private nonisolated struct PhotoSlotKey: Equatable, Sendable {
     var source: ObjectIdentifier
     var pixelWidth: Int
     var pixelHeight: Int
@@ -407,7 +479,7 @@ private struct PhotoSlotKey: Equatable {
     }
 }
 
-private final class FinishedPhotoCache: @unchecked Sendable {
+private nonisolated final class FinishedPhotoCache: @unchecked Sendable {
     private let lock = NSLock()
     private var key: PhotoSlotKey?
     private var base: CGImage?
