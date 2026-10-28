@@ -764,5 +764,27 @@ struct UIWorkflowTests {
         #expect(session.committed.crops[recordId]?.offsetX == 12)
         #expect(session.committed.crops[recordId]?.offsetY == -8)
     }
+
+    @Test func testArtworkPreviewImageCacheStoreAndRetrieve() {
+        let testImage = makeTestImage()
+        let recordId = UUID()
+
+        // 尚未快取時為 nil
+        ArtworkPreviewImageCache.clear()
+        #expect(ArtworkPreviewImageCache.image(for: recordId) == nil)
+
+        // 存入快取
+        #if canImport(UIKit)
+        let uiImg = UIImage(cgImage: testImage)
+        ArtworkPreviewImageCache.store(uiImg, for: recordId)
+        let cached = ArtworkPreviewImageCache.image(for: recordId)
+        #expect(cached != nil)
+        #expect(cached?.size.width == CGFloat(testImage.width))
+
+        // 清除快取
+        ArtworkPreviewImageCache.clear()
+        #expect(ArtworkPreviewImageCache.image(for: recordId) == nil)
+        #endif
+    }
 }
 

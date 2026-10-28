@@ -23,15 +23,19 @@ public struct ArtworkDetailPreviewView: View {
 
     /// 當前正在檢視的作品 ID
     @State private var currentArtworkID: UUID
-    /// 雙指縮放倍率與偏移量
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
 
-    /// 左右滑動切換相片
-    @State private var dragOffset: CGFloat = 0
-    @State private var isSwiping: Bool = false
+    /// 雙指縮放：基準倍率 + 當前捏合瞬時倍率 (對齊 ChekiLens 即時手勢架構)
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var activePinchScale: CGFloat = 1.0
+
+    /// 放大後的平移：基準平移量 + 當前拖曳瞬時位移
+    @State private var zoomPanOffset: CGSize = .zero
+    @State private var activeZoomPanDelta: CGSize = .zero
+
+    /// 左右滑動切換相片偏移量 (1:1 跟隨手指水平滑動)
+    @State private var horizontalDragOffset: CGFloat = 0
+    /// 拖曳方向鎖定（區分水平切換相片 vs 垂直/放大平移）
+    @State private var dragAxisLock: Axis? = nil
 
     /// 點擊畫面隱藏/顯示上下工具列（沉浸式全螢幕檢視）
     @State private var isChromeHidden: Bool = false
@@ -66,6 +70,11 @@ public struct ArtworkDetailPreviewView: View {
         return allArtworks.firstIndex(where: { $0.id == currentArtworkID }) ?? 0
     }
 
+    /// 當前圖片是否處於放大狀態
+    private var isImageZoomed: Bool {
+        (zoomScale * activePinchScale) > 1.02
+    }
+
     public var body: some View {
         ZStack {
             // 背景底色：深色沉浸式全螢幕
@@ -78,18 +87,20 @@ public struct ArtworkDetailPreviewView: View {
                     mainPhotoViewer(record: activeRecord, size: proxy.size)
                 }
 
-                // 2. 頂部與底部懸浮控制列（受 isChromeHidden 控制）
-                if !isChromeHidden {
-                    VStack {
-                        topOverlayNavigationBar(record: activeRecord)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        
-                        Spacer()
-                        
-                        bottomControlsStack(record: activeRecord)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                // 2. 頂部與底部懸浮控制列（常駐視圖樹，透過 opacity/offset 切換，消除視圖增刪抖動）
+                VStack {
+                    topOverlayNavigationBar(record: activeRecord)
+                        .opacity(isChromeHidden ? 0.0 : 1.0)
+                        .offset(y: isChromeHidden ? -18 : 0)
+
+                    Spacer()
+
+                    bottomControlsStack(record: activeRecord)
+                        .opacity(isChromeHidden ? 0.0 : 1.0)
+                        .offset(y: isChromeHidden ? 22 : 0)
                 }
+                .allowsHitTesting(!isChromeHidden)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isChromeHidden)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "photo")
@@ -127,6 +138,9 @@ public struct ArtworkDetailPreviewView: View {
         }
         .fullScreenCover(item: $editingSession) { session in
             EditorView(session: session)
+        }
+        .onAppear {
+            prefetchNeighboringImages()
         }
     }
 
@@ -196,20 +210,15 @@ public struct ArtworkDetailPreviewView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - 2. 中央圖片檢視區 (支援左右滑動切換、雙指縮放、雙擊放大)
+    // MARK: - 2. 中央圖片檢視區 (對齊 ChekiLens: 零手勢衝突、即時 Delta、120fps 平滑跟手)
     private func mainPhotoViewer(record: ArtworkRecord, size: CGSize) -> some View {
         let activeIndex = currentIndex
         let pageStride = size.width + 24
 
         return ZStack {
-            // 背景點擊區（單擊切換工具列顯隱）
+            // 背景點擊區
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isChromeHidden.toggle()
-                    }
-                }
 
             // 多頁水平滑動（顯示上一張、當前張、下一張）
             ForEach(Array(allArtworks.enumerated()), id: \.element.id) { index, item in
@@ -217,113 +226,163 @@ public struct ArtworkDetailPreviewView: View {
                     let isCurrent = (index == activeIndex)
                     singlePhotoView(record: item, size: size, isCurrent: isCurrent)
                         .frame(width: size.width, height: size.height)
-                        .offset(x: CGFloat(index - activeIndex) * pageStride + (scale <= 1.05 ? dragOffset : 0))
+                        .offset(x: CGFloat(index - activeIndex) * pageStride + (isImageZoomed ? 0 : horizontalDragOffset))
                 }
             }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .onChanged { value in
-                    if scale > 1.05 {
-                        // 放大狀態：平移相片
-                        offset = CGSize(
-                            width: lastOffset.width + value.translation.width,
-                            height: lastOffset.height + value.translation.height
-                        )
-                    } else {
-                        // 未放大狀態：左右滑動切換相片
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if abs(dx) > abs(dy) * 0.75 {
-                            isSwiping = true
-                            let idx = currentIndex
-                            let isLeading = (idx == 0 && dx > 0)
-                            let isTrailing = (idx >= allArtworks.count - 1 && dx < 0)
-                            dragOffset = (isLeading || isTrailing) ? dx * 0.28 : dx
-                        }
-                    }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            // 雙擊：已放大時彈簧還原至 1.0x；未放大時平滑放大至 2.5x 並進入沉浸全螢幕
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                if isImageZoomed {
+                    zoomScale = 1.0
+                    activePinchScale = 1.0
+                    zoomPanOffset = .zero
+                    activeZoomPanDelta = .zero
+                } else {
+                    zoomScale = 2.5
+                    activePinchScale = 1.0
+                    isChromeHidden = true
                 }
-                .onEnded { value in
-                    if scale > 1.05 {
-                        lastOffset = offset
-                    } else if isSwiping {
-                        isSwiping = false
-                        let dx = value.translation.width
-                        let predictedDx = value.predictedEndTranslation.width
-                        let threshold: CGFloat = min(75.0, size.width * 0.18)
-                        let idx = currentIndex
+            }
+        }
+        .onTapGesture(count: 1) {
+            // 單擊：切換頂部與底部工具列顯隱
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isChromeHidden.toggle()
+            }
+        }
+        .gesture(cardMagnifyGesture())
+        .simultaneousGesture(cardDragGesture(viewportSize: size))
+    }
 
-                        if (dx < -threshold || predictedDx < -140), idx + 1 < allArtworks.count {
-                            // 往左滑動 -> 下一張
-                            selectFilmstripItem(allArtworks[idx + 1])
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                dragOffset = 0
-                            }
-                        } else if (dx > threshold || predictedDx > 140), idx > 0 {
-                            // 往右滑動 -> 上一張
-                            selectFilmstripItem(allArtworks[idx - 1])
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                dragOffset = 0
-                            }
-                        } else {
-                            // 回彈
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                dragOffset = 0
-                            }
-                        }
+    private func cardMagnifyGesture() -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                activePinchScale = max(0.8, min(4.5, value.magnification))
+                if isImageZoomed && !isChromeHidden {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChromeHidden = true
                     }
                 }
-        )
+            }
+            .onEnded { value in
+                let rawFinal = zoomScale * value.magnification
+                if rawFinal <= 1.05 {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        zoomScale = 1.0
+                        activePinchScale = 1.0
+                        zoomPanOffset = .zero
+                        activeZoomPanDelta = .zero
+                    }
+                } else {
+                    let finalScale = min(4.0, rawFinal)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        zoomScale = finalScale
+                        activePinchScale = 1.0
+                    }
+                }
+            }
+    }
+
+    private func cardDragGesture(viewportSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+            .onChanged { value in
+                if isImageZoomed {
+                    activeZoomPanDelta = value.translation
+                    return
+                }
+
+                let dx = value.translation.width
+                let dy = value.translation.height
+
+                if dragAxisLock == nil {
+                    if abs(dx) > 6 || abs(dy) > 6 {
+                        dragAxisLock = abs(dx) >= abs(dy) ? .horizontal : .vertical
+                    }
+                }
+
+                guard dragAxisLock == .horizontal else { return }
+
+                let count = allArtworks.count
+                let idx = currentIndex
+                let isLeading = (idx == 0 && dx > 0)
+                let isTrailing = (idx >= count - 1 && dx < 0)
+
+                if isLeading || isTrailing {
+                    horizontalDragOffset = dx * 0.28
+                } else {
+                    horizontalDragOffset = dx
+                }
+            }
+            .onEnded { value in
+                defer { dragAxisLock = nil }
+
+                if isImageZoomed {
+                    let currentScale = zoomScale
+                    let maxPanX = max(40, (viewportSize.width * (currentScale - 1.0)) * 0.5)
+                    let maxPanY = max(60, (viewportSize.height * (currentScale - 1.0)) * 0.5)
+                    let targetX = min(max(zoomPanOffset.width + value.translation.width, -maxPanX), maxPanX)
+                    let targetY = min(max(zoomPanOffset.height + value.translation.height, -maxPanY), maxPanY)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        zoomPanOffset = CGSize(width: targetX, height: targetY)
+                        activeZoomPanDelta = .zero
+                    }
+                    return
+                }
+
+                let dx = value.translation.width
+                let predictedDx = value.predictedEndTranslation.width
+                let threshold: CGFloat = min(75.0, viewportSize.width * 0.18)
+                let idx = currentIndex
+                let count = allArtworks.count
+
+                if (dx < -threshold || predictedDx < -140), idx + 1 < count {
+                    #if canImport(UIKit)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    #endif
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        selectFilmstripItem(allArtworks[idx + 1])
+                        horizontalDragOffset = 0
+                    }
+                } else if (dx > threshold || predictedDx > 140), idx > 0 {
+                    #if canImport(UIKit)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    #endif
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        selectFilmstripItem(allArtworks[idx - 1])
+                        horizontalDragOffset = 0
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        horizontalDragOffset = 0
+                    }
+                }
+            }
     }
 
     private func singlePhotoView(record: ArtworkRecord, size: CGSize, isCurrent: Bool) -> some View {
         ZStack {
             if let image = loadUIImage(for: record) {
+                let effectiveScale = isCurrent ? (zoomScale * activePinchScale) : 1.0
+                let effectiveOffset = isCurrent ? CGSize(
+                    width: zoomPanOffset.width + activeZoomPanDelta.width,
+                    height: zoomPanOffset.height + activeZoomPanDelta.height
+                ) : .zero
+
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .scaleEffect(isCurrent ? scale : 1.0)
-                    .offset(isCurrent ? offset : .zero)
-                    .gesture(
-                        isCurrent ?
-                        MagnificationGesture()
-                            .onChanged { value in
-                                let delta = value / lastScale
-                                lastScale = value
-                                let newScale = scale * delta
-                                scale = min(max(newScale, 1.0), 4.0)
-                            }
-                            .onEnded { _ in
-                                lastScale = 1.0
-                                if scale < 1.0 {
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                        scale = 1.0
-                                        offset = .zero
-                                        lastOffset = .zero
-                                    }
-                                }
-                            }
-                        : nil
-                    )
-                    .onTapGesture(count: 2) {
-                        guard isCurrent else { return }
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                            if scale > 1.2 {
-                                scale = 1.0
-                                offset = .zero
-                                lastOffset = .zero
-                            } else {
-                                scale = 2.5
-                            }
-                        }
-                    }
+                    .scaleEffect(effectiveScale)
+                    .offset(effectiveOffset)
             } else {
                 ProgressView()
                     .tint(.white)
             }
         }
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - 3. 底部控制列（縮圖膠卷滾動條 + 左導出、中[愛心+資訊]、右垃圾桶）
@@ -480,9 +539,22 @@ public struct ArtworkDetailPreviewView: View {
         #endif
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             currentArtworkID = item.id
-            scale = 1.0
-            offset = .zero
-            lastOffset = .zero
+            zoomScale = 1.0
+            activePinchScale = 1.0
+            zoomPanOffset = .zero
+            activeZoomPanDelta = .zero
+        }
+        prefetchNeighboringImages()
+    }
+
+    private func prefetchNeighboringImages() {
+        let idx = currentIndex
+        let neighbors = [idx - 1, idx + 1]
+        Task(priority: .background) {
+            for i in neighbors where allArtworks.indices.contains(i) {
+                let rec = allArtworks[i]
+                _ = loadUIImage(for: rec)
+            }
         }
     }
 
@@ -529,10 +601,20 @@ public struct ArtworkDetailPreviewView: View {
     }
 
     private func loadUIImage(for record: ArtworkRecord) -> UIImage? {
-        if let data = record.displayPreviewData, let img = UIImage(data: data) {
+        #if canImport(UIKit)
+        if let cached = ArtworkPreviewImageCache.image(for: record.id) {
+            return cached
+        }
+        if let data = record.displayPreviewData, let img = ArtworkPreviewImageCache.image(for: data) {
+            ArtworkPreviewImageCache.store(img, for: record.id)
             return img
         }
-        return ArtworkExportHelper.exportImage(for: record)
+        if let generated = ArtworkExportHelper.exportImage(for: record) {
+            ArtworkPreviewImageCache.store(generated, for: record.id)
+            return generated
+        }
+        #endif
+        return nil
     }
 
     private func datePillPrimaryString(from date: Date) -> String {
