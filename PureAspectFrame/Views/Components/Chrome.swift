@@ -67,7 +67,7 @@ private struct ChromeInkModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if let ink {
-            content.foregroundStyle(ink.color).tint(ink.color)
+            content.foregroundStyle(ink.color)
         } else {
             content
         }
@@ -108,9 +108,9 @@ private struct LiquidGlassCircleModifier: ViewModifier {
         let framed = content
             .modifier(ChromeInkModifier(ink: ink))
             .frame(width: size, height: size)
+            .contentShape(Circle())
         if #available(iOS 26.0, *) {
             framed
-                .contentShape(Circle())
                 .glassEffect(.regular.interactive(), in: .circle)
                 .chromeGlassID(morphID)
         } else {
@@ -277,6 +277,23 @@ public struct ChromeGlassGroup<Content: View>: View {
             grouped
         }
     }
+}
+
+// MARK: - 精緻按下反饋按鈕樣式 (平滑微縮放與輕微半透明，避免觸發全列重新繪製與閃爍)
+
+public struct ChromePressableButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+public extension ButtonStyle where Self == ChromePressableButtonStyle {
+    static var chromePressable: ChromePressableButtonStyle { ChromePressableButtonStyle() }
 }
 
 // MARK: - 共用透明玻璃按鈕元件

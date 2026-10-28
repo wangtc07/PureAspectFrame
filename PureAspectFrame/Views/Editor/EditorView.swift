@@ -418,8 +418,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("關閉，不儲存")
             .accessibilityIdentifier("editor_close_without_saving_button")
 
@@ -429,8 +430,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 15, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canUndo ? .primary : .secondary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canUndo ? .primary : .secondary)
+            .buttonStyle(.chromePressable)
             .disabled(!session.canUndo)
             .accessibilityLabel("還原")
 
@@ -440,8 +442,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 15, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canRedo ? .primary : .secondary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: session.canRedo ? .primary : .secondary)
+            .buttonStyle(.chromePressable)
             .disabled(!session.canRedo)
             .accessibilityLabel("重做")
 
@@ -453,8 +456,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "square.3.layers.3d")
                     .font(.system(size: 17, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("圖層")
             .accessibilityIdentifier("editor_layer_button")
 
@@ -480,8 +484,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 17, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .buttonStyle(.plain)
             .accessibilityLabel("更多選項")
             .accessibilityIdentifier("editor_menu_button")
 
@@ -491,8 +496,9 @@ public struct EditorView: View {
             } label: {
                 Image(systemName: "checkmark")
                     .font(.system(size: 16, weight: .bold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
             }
-            .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            .buttonStyle(.chromePressable)
             .disabled(isSaving)
             .accessibilityLabel("儲存並關閉")
             .accessibilityIdentifier("editor_save_and_dismiss_button")
