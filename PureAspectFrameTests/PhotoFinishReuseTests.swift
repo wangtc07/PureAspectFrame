@@ -176,6 +176,62 @@ struct PhotoFinishReuseTests {
         #expect(meanAbsoluteDeviation(dark, from: 0.16) > meanAbsoluteDeviation(bright, from: 0.9) * 2)
     }
 
+    @Test func filmGrainHasOrganicClumpingInsteadOfUniformSpecks() throws {
+        PhotoFinish.resetReuseCache()
+        let photo = flatGray(width: 120, height: 120, level: 0.42)
+        let grainedImage = try #require(grained(photo, size: 50, strength: 80))
+        // VSCO 風格的顆粒在平坦區域應具備空間叢聚（Clumping）與局部濃度起伏，
+        // 相鄰像素具備正向空間關聯，且不同小區塊間的顆粒強度具備自然高低起伏（非全圖死板均勻）
+        #expect(adjacentCorrelation(grainedImage) > 0.22)
+        #expect(patchDeviationSpread(grainedImage, patchSize: 6) > 1.8)
+    }
+
+    private func adjacentCorrelation(_ image: CGImage) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        guard samples.count > 1 else { return 0 }
+        let mean = samples.reduce(0, +) / Double(samples.count)
+        var num = 0.0
+        var den = 0.0
+        for y in 0..<height {
+            for x in 0..<(width - 1) {
+                let a = samples[y * width + x] - mean
+                let b = samples[y * width + x + 1] - mean
+                num += a * b
+                den += a * a
+            }
+        }
+        return den > 0 ? num / den : 0
+    }
+
+    private func patchDeviationSpread(_ image: CGImage, patchSize: Int) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        let globalMean = samples.reduce(0, +) / Double(samples.count)
+        var patchDevs: [Double] = []
+        var y = 0
+        while y + patchSize <= height {
+            var x = 0
+            while x + patchSize <= width {
+                var sum = 0.0
+                for dy in 0..<patchSize {
+                    for dx in 0..<patchSize {
+                        sum += abs(samples[(y + dy) * width + (x + dx)] - globalMean)
+                    }
+                }
+                patchDevs.append(sum / Double(patchSize * patchSize))
+                x += patchSize
+            }
+            y += patchSize
+        }
+        guard patchDevs.count > 1 else { return 0 }
+        let meanDev = patchDevs.reduce(0, +) / Double(patchDevs.count)
+        let variance = patchDevs.reduce(0) { $0 + ($1 - meanDev) * ($1 - meanDev) } / Double(patchDevs.count)
+        return variance.squareRoot()
+    }
+
     private func flatGray(width: Int, height: Int, level: CGFloat = 0.5) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(

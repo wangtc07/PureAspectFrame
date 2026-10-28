@@ -231,7 +231,10 @@ nonisolated enum PhotoFinish {
         return image(mixed, width: smooth.width, height: smooth.height)
     }
 
-    /// 造點跟著像素自己的顏色。最大點徑是上一版的 60%，只微微帶動邊緣。
+    /// 參考 VSCO Film X 乳劑顆粒結構：
+    /// 1. 雙頻段梯度雜訊（Organic Gradient Noise）加上局部乳劑團塊包絡（Clumping Envelope），解決造點過度均勻的數位感
+    /// 2. 微小座標擾動（Domain Warping）在邊緣處產生有機顆粒破碎，同時保持最大位移受控不扭歪照片
+    /// 3. 暗部/中間調/高光平滑三區段響應曲線與 S-Curve 軟截斷疊加
     private static func addFilmGrain(_ image: CGImage, settings: FilmGrainSettings) -> CGImage? {
         guard let source = bytes(of: image) else { return image }
         let width = image.width
@@ -242,49 +245,78 @@ nonisolated enum PhotoFinish {
         let strength = Float(min(1, max(0, settings.strength / 100)))
         let shadow = Float(min(1, max(0, settings.shadow / 100)))
         let highlight = Float(min(1, max(0, settings.highlight / 100)))
-        let spacing = 1.0 + amount * 0.39
-        let jitter = amount * strength * 0.35
+        let midtone = shadow * 0.62 + highlight * 0.38
+
+        // 顆粒基礎尺寸與高低頻比例（模擬底片鹵化銀成團結構，而非單一像素白雜訊）
+        let baseScale = 1.35 + amount * 1.15
+        let fineScale = max(0.85, baseScale * 0.48)
+        let clumpScale = baseScale * 2.65
+        let jitter = (0.12 + amount * 0.32) * strength
         let seed = UInt32(truncatingIfNeeded: width &* 19 &+ height &* 7 &+ 11)
-        let chroma: Float = 0.14
+        let chroma: Float = 0.08
+
         for y in 0..<height {
+            let fy = Float(y)
             for x in 0..<width {
-                let dot = sharpenedNoise(Float(x) / spacing, Float(y) / spacing, seed: seed)
-                let speck = hashUnit(x, y, seed &+ 3)
-                let grain = dot * 0.82 + speck * 0.18
+                let fx = Float(x)
+
+                // 1. 局部團塊包絡（Clumping Envelope）：讓底片顆粒在不同微小區域有疏密與強弱變化，消除均勻磨砂感
+                let clumpNoise = organicNoise(fx / clumpScale + 13.7, fy / clumpScale + 29.3, seed: seed &+ 5)
+                let clumpEnvelope = 0.28 + 1.32 * smoothstep(-0.55, 0.55, clumpNoise)
+
+                // 2. 多頻段有機底片顆粒場（粗團塊 + 細顆粒 + 微量隨機晶體）
+                let coarseGrain = organicNoise(fx / baseScale, fy / baseScale, seed: seed)
+                let fineGrain = organicNoise(fx / fineScale + 31.4, fy / fineScale + 17.8, seed: seed &+ 13)
+                let microSpeck = hashUnit(x, y, seed &+ 3)
+                let fineMix = 0.28 - amount * 0.10
+                let rawGrain = coarseGrain * (1.0 - fineMix - 0.06) + fineGrain * fineMix + microSpeck * 0.06
+                let grain = softContrastGrain(rawGrain) * clumpEnvelope + clumpNoise * 0.16
+
+                // 3. UV 微位移採樣：讓高反差邊緣被顆粒自然打散，同時限制位移半徑不產生波浪扭曲
                 let sample = bilinear(
                     source,
                     width: width,
                     height: height,
-                    x: Float(x) + dot * jitter,
-                    y: Float(y) + speck * jitter
+                    x: fx + coarseGrain * jitter,
+                    y: fy + fineGrain * jitter
                 )
+
+                // 4. 感知亮度與三區段（暗部 / 中間調 / 高光）有機響應權重
                 let luma = sample.0 * 0.299 + sample.1 * 0.587 + sample.2 * 0.114
-                let toe = smoothstep(0, 0.05, luma)
-                let shoulder = 1 - smoothstep(0.9, 1, luma)
-                let shadowMask = toe * pow(max(0, 1 - luma), 1.8)
-                let highMask = shoulder * pow(luma, 2)
-                let weight = shadowMask * shadow + highMask * highlight
-                let gain = weight * strength * 0.72
-                let greenNoise = hashUnit(x &+ 17, y &+ 9, seed &+ 11)
-                let blueNoise = hashUnit(x &+ 29, y &+ 5, seed &+ 23)
+                let toe = smoothstep(0.0, 0.045, luma)
+                let shoulder = 1.0 - smoothstep(0.92, 1.0, luma)
+                let shadowMask = pow(max(0, 1.0 - luma), 2.1)
+                let highMask = pow(luma, 2.1)
+                let midMask = max(0, 1.0 - shadowMask - highMask)
+
+                let zonalWeight = (shadowMask * shadow + midMask * midtone + highMask * highlight) * toe * shoulder
+                let gain = zonalWeight * strength * 0.78
+
+                // 5. 微量染料層色偏與光學密度軟疊加（Soft-Clipping Blend）
+                let greenGrain = organicNoise(fx / baseScale + 17.3, fy / baseScale + 29.1, seed: seed &+ 19) * clumpEnvelope
+                let blueGrain = organicNoise(fx / baseScale + 43.7, fy / baseScale + 11.8, seed: seed &+ 29) * clumpEnvelope
+                let gChroma = grain * (1.0 - chroma) + greenGrain * chroma
+                let bChroma = grain * (1.0 - chroma) + blueGrain * chroma
+
                 let index = (y * width + x) * 4
                 output[index] = filmTint(sample.0, grain, gain, luma: luma)
-                output[index + 1] = filmTint(sample.1, grain * (1 - chroma) + greenNoise * chroma, gain, luma: luma)
-                output[index + 2] = filmTint(sample.2, grain * (1 - chroma) + blueNoise * chroma, gain, luma: luma)
+                output[index + 1] = filmTint(sample.1, gChroma, gain, luma: luma)
+                output[index + 2] = filmTint(sample.2, bChroma, gain, luma: luma)
             }
         }
         return self.image(output, width: width, height: height)
     }
 
-    private static func sharpenedNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
-        let noise = valueNoise(x, y, seed: seed)
-        let magnitude = pow(abs(noise), 0.7)
-        return noise < 0 ? -magnitude : magnitude
+    private static func softContrastGrain(_ noise: Float) -> Float {
+        // 增強乳劑顆粒核心存在感，同時在極端值平滑收斂
+        let scaled = noise * 1.35
+        return scaled / (1.0 + abs(scaled) * 0.35)
     }
 
     private static func filmTint(_ base: Float, _ grain: Float, _ gain: Float, luma: Float) -> UInt8 {
-        let color = min(1.8, 0.35 + 0.65 * base / max(luma, 0.06))
-        let lifted = base + grain * gain * 0.62 * color
+        let color = min(1.65, 0.42 + 0.58 * base / max(luma, 0.06))
+        let softLightCurve = base * (1.0 - base) * 1.85 + 0.38
+        let lifted = base + grain * gain * 0.58 * color * softLightCurve
         return UInt8(min(255, max(0, (lifted * 255).rounded())))
     }
 
@@ -294,20 +326,31 @@ nonisolated enum PhotoFinish {
         return t * t * (3 - 2 * t)
     }
 
-    private static func valueNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
+    /// 2D 梯度雜訊（Gradient / Perlin-style Organic Noise），消除方格感並產生自然鹵化銀團塊
+    private static func organicNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
         let x0 = Int(floor(x))
         let y0 = Int(floor(y))
         let fx = x - Float(x0)
         let fy = y - Float(y0)
-        let ux = fx * fx * (3 - 2 * fx)
-        let uy = fy * fy * (3 - 2 * fy)
-        let a = hashUnit(x0, y0, seed)
-        let b = hashUnit(x0 + 1, y0, seed)
-        let c = hashUnit(x0, y0 + 1, seed)
-        let d = hashUnit(x0 + 1, y0 + 1, seed)
+        // Quintic 平滑插值曲線 6t^5 - 15t^4 + 10t^3，消除晶格邊界折線
+        let ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+        let uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+
+        let a = gradDot(x0, y0, fx, fy, seed)
+        let b = gradDot(x0 + 1, y0, fx - 1, fy, seed)
+        let c = gradDot(x0, y0 + 1, fx, fy - 1, seed)
+        let d = gradDot(x0 + 1, y0 + 1, fx - 1, fy - 1, seed)
+
         let top = a + (b - a) * ux
         let bottom = c + (d - c) * ux
-        return top + (bottom - top) * uy
+        return (top + (bottom - top) * uy) * 1.414
+    }
+
+    private static func gradDot(_ ix: Int, _ iy: Int, _ dx: Float, _ dy: Float, _ seed: UInt32) -> Float {
+        let gx = hashUnit(ix, iy, seed)
+        let gy = hashUnit(ix &+ 59, iy &+ 37, seed &+ 97)
+        let len = max(0.001, (gx * gx + gy * gy).squareRoot())
+        return (gx / len) * dx + (gy / len) * dy
     }
 
     private static func hashUnit(_ x: Int, _ y: Int, _ seed: UInt32) -> Float {
@@ -381,7 +424,7 @@ nonisolated enum PhotoFinish {
 }
 
 /// 只描述中間那張算好的照片。白邊顏色、文字、簽名不在這裡。
-private struct PhotoSlotKey: Equatable {
+private nonisolated struct PhotoSlotKey: Equatable, Sendable {
     var source: ObjectIdentifier
     var pixelWidth: Int
     var pixelHeight: Int
@@ -407,7 +450,7 @@ private struct PhotoSlotKey: Equatable {
     }
 }
 
-private final class FinishedPhotoCache: @unchecked Sendable {
+private nonisolated final class FinishedPhotoCache: @unchecked Sendable {
     private let lock = NSLock()
     private var key: PhotoSlotKey?
     private var base: CGImage?
