@@ -191,8 +191,12 @@ public extension View {
         liquidGlassCircle(size: size, fallbackStroke: .white)
     }
 
-    func detailLiquidGlassCapsule(interactive: Bool = true) -> some View {
-        liquidGlassCapsule(interactive: interactive, fallbackStroke: .white)
+    func detailLiquidGlassCapsule(
+        height: CGFloat? = ChromeMetrics.capsuleHeight,
+        horizontalPadding: CGFloat? = ChromeMetrics.capsuleHPadding,
+        interactive: Bool = true
+    ) -> some View {
+        liquidGlassCapsule(height: height, horizontalPadding: horizontalPadding, interactive: interactive, fallbackStroke: .white)
     }
 
     func liquidGlassCircle(

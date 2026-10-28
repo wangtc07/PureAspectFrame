@@ -53,6 +53,12 @@ public struct HomeView: View {
     @State private var showingBatchDeleteAlert: Bool = false
     @State private var showingShareSheet: Bool = false
     @State private var exportItems: [Any] = []
+
+    // 長按拖動多選狀態
+    @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var dragInitialTargetState: Bool? = nil
+    @State private var dragTouchedIDs: Set<UUID> = []
+    @State private var isDragSelecting: Bool = false
     
     public init(initialSelectMode: Bool = false, initialSelection: Set<UUID> = []) {
         self._isSelectMode = State(initialValue: initialSelectMode)
@@ -362,6 +368,70 @@ public struct HomeView: View {
                 .padding(.top, 64)
                 .padding(.bottom, 80)
             }
+            .coordinateSpace(name: "ArtworksGridCoordinateSpace")
+            .gesture(dragSelectGesture)
+            .onPreferenceChange(ArtworkCardFramePreferenceKey.self) { frames in
+                self.cardFrames = frames
+            }
+        }
+    }
+
+    // MARK: - 長按拖動多選手勢 (Drag-to-select)
+    private var dragSelectGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.18)
+            .sequenced(before: DragGesture(coordinateSpace: .named("ArtworksGridCoordinateSpace")))
+            .onChanged { value in
+                switch value {
+                case .second(true, let drag):
+                    if let drag = drag {
+                        handleDragSelection(at: drag.location)
+                    }
+                default:
+                    break
+                }
+            }
+            .onEnded { _ in
+                isDragSelecting = false
+                dragInitialTargetState = nil
+                dragTouchedIDs.removeAll()
+            }
+    }
+
+    private func handleDragSelection(at location: CGPoint) {
+        guard let hitRecord = artworks.first(where: { record in
+            cardFrames[record.id]?.contains(location) == true
+        }) else { return }
+
+        if !isSelectMode {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                isSelectMode = true
+            }
+        }
+
+        if dragInitialTargetState == nil {
+            let currentlySelected = selectionState.isSelected(hitRecord.id)
+            dragInitialTargetState = !currentlySelected
+            isDragSelecting = true
+        }
+
+        guard !dragTouchedIDs.contains(hitRecord.id) else { return }
+        dragTouchedIDs.insert(hitRecord.id)
+
+        let targetSelect = dragInitialTargetState ?? true
+        if targetSelect {
+            if !selectionState.isSelected(hitRecord.id) {
+                selectionState.select(hitRecord.id)
+                #if canImport(UIKit)
+                UISelectionFeedbackGenerator().selectionChanged()
+                #endif
+            }
+        } else {
+            if selectionState.isSelected(hitRecord.id) {
+                selectionState.deselect(hitRecord.id)
+                #if canImport(UIKit)
+                UISelectionFeedbackGenerator().selectionChanged()
+                #endif
+            }
         }
     }
     
@@ -401,6 +471,14 @@ public struct HomeView: View {
                 }
             }
         .contentShape(Rectangle())
+        .background {
+            GeometryReader { cardGeo in
+                Color.clear.preference(
+                    key: ArtworkCardFramePreferenceKey.self,
+                    value: [record.id: cardGeo.frame(in: .named("ArtworksGridCoordinateSpace"))]
+                )
+            }
+        }
         .onTapGesture {
             if isSelectMode {
                 #if canImport(UIKit)
@@ -723,5 +801,12 @@ extension HomeView {
                 trailing = nil
             }
         }
+    }
+}
+
+private struct ArtworkCardFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }

@@ -29,6 +29,10 @@ public struct ArtworkDetailPreviewView: View {
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
 
+    /// 左右滑動切換相片
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwiping: Bool = false
+
     /// 點擊畫面隱藏/顯示上下工具列（沉浸式全螢幕檢視）
     @State private var isChromeHidden: Bool = false
     @State private var showingInfoSheet: Bool = false
@@ -137,30 +141,22 @@ public struct ArtworkDetailPreviewView: View {
 
             Spacer()
 
-            // 中央：液態玻璃日期時間藥丸 (如：2026年10月28日 星期三 / 20:52 · 相機名)
+            // 中央：液態玻璃日期時間藥丸 (如：10月28日 / 20:52，當年不顯年份)
             Button {
                 showingInfoSheet = true
             } label: {
-                VStack(spacing: 1) {
+                VStack(spacing: 1.5) {
                     Text(datePillPrimaryString(from: record.createdAt))
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
 
-                    HStack(spacing: 4) {
-                        Text(datePillTimeString(from: record.createdAt))
-                        let subtitle = recordSubtitle(record)
-                        if !subtitle.isEmpty {
-                            Text("·")
-                            Text(subtitle)
-                                .lineLimit(1)
-                        }
-                    }
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.75))
+                    Text(datePillTimeString(from: record.createdAt))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 5)
-                .detailLiquidGlassCapsule()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .detailLiquidGlassCapsule(horizontalPadding: 0)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("作品資訊")
@@ -188,16 +184,98 @@ public struct ArtworkDetailPreviewView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - 2. 中央圖片檢視區
+    // MARK: - 2. 中央圖片檢視區 (支援左右滑動切換、雙指縮放、雙擊放大)
     private func mainPhotoViewer(record: ArtworkRecord, size: CGSize) -> some View {
+        let activeIndex = currentIndex
+        let pageStride = size.width + 24
+
+        return ZStack {
+            // 背景點擊區（單擊切換工具列顯隱）
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChromeHidden.toggle()
+                    }
+                }
+
+            // 多頁水平滑動（顯示上一張、當前張、下一張）
+            ForEach(Array(allArtworks.enumerated()), id: \.element.id) { index, item in
+                if abs(index - activeIndex) <= 1 {
+                    let isCurrent = (index == activeIndex)
+                    singlePhotoView(record: item, size: size, isCurrent: isCurrent)
+                        .frame(width: size.width, height: size.height)
+                        .offset(x: CGFloat(index - activeIndex) * pageStride + (scale <= 1.05 ? dragOffset : 0))
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .gesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { value in
+                    if scale > 1.05 {
+                        // 放大狀態：平移相片
+                        offset = CGSize(
+                            width: lastOffset.width + value.translation.width,
+                            height: lastOffset.height + value.translation.height
+                        )
+                    } else {
+                        // 未放大狀態：左右滑動切換相片
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dx) > abs(dy) * 0.75 {
+                            isSwiping = true
+                            let idx = currentIndex
+                            let isLeading = (idx == 0 && dx > 0)
+                            let isTrailing = (idx >= allArtworks.count - 1 && dx < 0)
+                            dragOffset = (isLeading || isTrailing) ? dx * 0.28 : dx
+                        }
+                    }
+                }
+                .onEnded { value in
+                    if scale > 1.05 {
+                        lastOffset = offset
+                    } else if isSwiping {
+                        isSwiping = false
+                        let dx = value.translation.width
+                        let predictedDx = value.predictedEndTranslation.width
+                        let threshold: CGFloat = min(75.0, size.width * 0.18)
+                        let idx = currentIndex
+
+                        if (dx < -threshold || predictedDx < -140), idx + 1 < allArtworks.count {
+                            // 往左滑動 -> 下一張
+                            selectFilmstripItem(allArtworks[idx + 1])
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                dragOffset = 0
+                            }
+                        } else if (dx > threshold || predictedDx > 140), idx > 0 {
+                            // 往右滑動 -> 上一張
+                            selectFilmstripItem(allArtworks[idx - 1])
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                dragOffset = 0
+                            }
+                        } else {
+                            // 回彈
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                dragOffset = 0
+                            }
+                        }
+                    }
+                }
+        )
+    }
+
+    private func singlePhotoView(record: ArtworkRecord, size: CGSize, isCurrent: Bool) -> some View {
         ZStack {
             if let image = loadUIImage(for: record) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .scaleEffect(scale)
-                    .offset(offset)
+                    .scaleEffect(isCurrent ? scale : 1.0)
+                    .offset(isCurrent ? offset : .zero)
                     .gesture(
+                        isCurrent ?
                         MagnificationGesture()
                             .onChanged { value in
                                 let delta = value / lastScale
@@ -215,21 +293,10 @@ public struct ArtworkDetailPreviewView: View {
                                     }
                                 }
                             }
-                            .simultaneously(
-                                with: DragGesture()
-                                    .onChanged { value in
-                                        guard scale > 1.0 else { return }
-                                        offset = CGSize(
-                                            width: lastOffset.width + value.translation.width,
-                                            height: lastOffset.height + value.translation.height
-                                        )
-                                    }
-                                    .onEnded { _ in
-                                        lastOffset = offset
-                                    }
-                            )
+                        : nil
                     )
                     .onTapGesture(count: 2) {
+                        guard isCurrent else { return }
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             if scale > 1.2 {
                                 scale = 1.0
@@ -240,17 +307,11 @@ public struct ArtworkDetailPreviewView: View {
                             }
                         }
                     }
-                    .onTapGesture(count: 1) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isChromeHidden.toggle()
-                        }
-                    }
             } else {
                 ProgressView()
                     .tint(.white)
             }
         }
-        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - 3. 底部控制列（縮圖膠卷滾動條 + 左導出、中[愛心+資訊]、右垃圾桶）
@@ -330,9 +391,8 @@ public struct ArtworkDetailPreviewView: View {
         let iconFontSize = ChromeMetrics.iconPointSize
         let pillHeight = ChromeMetrics.circle
         let centerButtonWidth = ChromeMetrics.circle
-        let outerPillSpacing = ChromeMetrics.groupSpacing
 
-        return HStack(alignment: .center, spacing: outerPillSpacing) {
+        return HStack(alignment: .center) {
             // 左側獨立圓形按鈕：導出 (Share / Export)
             Button {
                 exportArtwork(record)
@@ -345,6 +405,8 @@ public struct ArtworkDetailPreviewView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("導出")
             .accessibilityIdentifier("artwork_detail_share_button")
+
+            Spacer()
 
             // 中央膠囊：只保留【愛心】跟【資訊】
             HStack(spacing: 4) {
@@ -381,6 +443,8 @@ public struct ArtworkDetailPreviewView: View {
             .frame(height: pillHeight)
             .detailLiquidGlassCapsule()
 
+            Spacer()
+
             // 右側獨立圓形按鈕：垃圾桶刪除 (Delete)
             Button(role: .destructive) {
                 showingDeleteAlert = true
@@ -394,6 +458,7 @@ public struct ArtworkDetailPreviewView: View {
             .accessibilityLabel("刪除")
             .accessibilityIdentifier("artwork_detail_delete_button")
         }
+        .padding(.horizontal, 16)
     }
 
     // MARK: - 互動邏輯
@@ -445,9 +510,11 @@ public struct ArtworkDetailPreviewView: View {
     }
 
     private func datePillPrimaryString(from date: Date) -> String {
+        let calendar = Calendar.current
+        let isCurrentYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_Hant_TW")
-        formatter.dateFormat = "yyyy年M月d日 EEEE"
+        formatter.dateFormat = isCurrentYear ? "M月d日" : "yyyy年M月d日"
         return formatter.string(from: date)
     }
 

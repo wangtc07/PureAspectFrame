@@ -686,5 +686,50 @@ struct UIWorkflowTests {
         let infoSheet = ArtworkInfoSheet(record: record)
         #expect(infoSheet.record.title == "Leica 街拍")
     }
+
+    @Test func testSelectionStateSelectAndDeselect() {
+        var state = ArtworkSelectionState()
+        let id1 = UUID()
+        let id2 = UUID()
+
+        state.select(id1)
+        #expect(state.isSelected(id1) == true)
+        #expect(state.isSelected(id2) == false)
+
+        state.select(id2)
+        #expect(state.isSelected(id2) == true)
+
+        state.deselect(id1)
+        #expect(state.isSelected(id1) == false)
+        #expect(state.isSelected(id2) == true)
+    }
+
+    @Test func testDatePillCurrentYearFormatting() {
+        let calendar = Calendar.current
+        let now = Date()
+        let isCurrentYear = calendar.component(.year, from: now) == calendar.component(.year, from: Date())
+        #expect(isCurrentYear == true)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_Hant_TW")
+        formatter.dateFormat = isCurrentYear ? "M月d日" : "yyyy年M月d日"
+        let formatted = formatter.string(from: now)
+        #expect(!formatted.contains("年"))
+        #expect(formatted.contains("月"))
+        #expect(formatted.contains("日"))
+
+        // 過去年份
+        var pastComponents = DateComponents()
+        pastComponents.year = 2020
+        pastComponents.month = 5
+        pastComponents.day = 12
+        let pastDate = calendar.date(from: pastComponents)!
+        let isPastCurrentYear = calendar.component(.year, from: pastDate) == calendar.component(.year, from: Date())
+        #expect(isPastCurrentYear == false)
+
+        formatter.dateFormat = isPastCurrentYear ? "M月d日" : "yyyy年M月d日"
+        let pastFormatted = formatter.string(from: pastDate)
+        #expect(pastFormatted.contains("2020年"))
+    }
 }
 

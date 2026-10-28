@@ -18,6 +18,14 @@ public struct ArtworkSelectionState: Sendable, Equatable {
             selectedIDs.insert(id)
         }
     }
+
+    public mutating func select(_ id: UUID) {
+        selectedIDs.insert(id)
+    }
+
+    public mutating func deselect(_ id: UUID) {
+        selectedIDs.remove(id)
+    }
     
     public mutating func selectAll(from allIDs: [UUID]) {
         selectedIDs = Set(allIDs)
