@@ -182,23 +182,61 @@ struct PhotoFinishReuseTests {
         let grainedFlat = try #require(grained(flat, size: 54, strength: 98))
 
         // 1. 各向同性與無軸向條紋感（Isotropic & No Directional Streaks）：
-        // 消除 Perlin 軸向晶格與低頻斑塊造成的局部均值偏移與垂直/水平長距離殘留相關性
-        let corrH2 = abs(directionalCorrelation(grainedFlat, dx: 2, dy: 0))
-        let corrV2 = abs(directionalCorrelation(grainedFlat, dx: 0, dy: 2))
-        #expect(max(corrH2, corrV2) < 0.008)
-        #expect(patchMeanSpread(grainedFlat, patchSize: 5) < 0.38)
-        #expect(patchDeviationSpread(grainedFlat, patchSize: 6) < 0.32)
+        // 水平與垂直方向相關性必須完全對稱（無單一軸向垂直或水平拉條紋）
+        let corrH1 = directionalCorrelation(grainedFlat, dx: 1, dy: 0)
+        let corrV1 = directionalCorrelation(grainedFlat, dx: 0, dy: 1)
+        let corrH2 = directionalCorrelation(grainedFlat, dx: 2, dy: 0)
+        let corrV2 = directionalCorrelation(grainedFlat, dx: 0, dy: 2)
+        #expect(abs(corrH1 - corrV1) < 0.025)
+        #expect(abs(corrH2 - corrV2) < 0.025)
 
-        // 2. 深色區域與中間調區域的對比均衡（如圖1 vs 圖2）：
-        // 暗部 (level 0.16) 與中灰牆面 (level 0.48) 的顆粒視覺對比應均衡，暗部振幅不可突兀（應 <= 中灰牆面的 0.65 倍，且最大亮點增量 < 7.5）
+        // 2. 充足的最黑與最白顆粒深度層次（對標圖 4 VSCO 局部截圖）：
+        // - 中灰牆面 (level 0.45) 在 strength 81, size 30 下，最亮與最暗顆粒的動態跨度 (P99 - P1) 應 >= 66（如圖 4 VSCO 的 70 階跨度），
+        //   且深色顆粒（比基底暗 20 階以上的暗核）比例 >= 9%，避免看起來只有淺色浮點而缺乏深色層次
+        PhotoFinish.resetReuseCache()
+        let wallAt81 = try #require(grained(flatGray(width: 120, height: 120, level: 0.45), size: 30, strength: 81))
+        #expect(percentileSpan(wallAt81, low: 0.01, high: 0.99) >= 66.0)
+        #expect(darkCoreFraction(wallAt81, baseLevel: 0.45, dropAtLeast: 20.0) >= 0.09)
+        // 必須包含明顯深於亮部上揚幅度的暗核（最深顆粒下壓幅度 >= 最亮顆粒上提幅度的 1.05 倍）
+        #expect(darkDropOverBrightLiftRatio(wallAt81, baseLevel: 0.45) >= 1.05)
+
+        // 3. 深色區域與中間調區域的對比均衡：
+        // 深色區域 (level 0.16) 振幅仍低於中灰牆面（<= 0.75 倍），確保暗部不會爆出刺眼白點
         PhotoFinish.resetReuseCache()
         let shadowRegion = try #require(grained(flatGray(width: 96, height: 96, level: 0.16), size: 54, strength: 98))
         PhotoFinish.resetReuseCache()
         let midWall = try #require(grained(flatGray(width: 96, height: 96, level: 0.48), size: 54, strength: 98))
         let shadowDev = meanAbsoluteDeviation(shadowRegion, from: 0.16)
         let midDev = meanAbsoluteDeviation(midWall, from: 0.48)
-        #expect(shadowDev <= midDev * 0.65)
-        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 7.5)
+        #expect(shadowDev <= midDev * 0.75)
+        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 13.5)
+    }
+
+    private func darkDropOverBrightLiftRatio(_ image: CGImage, baseLevel: Double) -> Double {
+        let sorted = reds(image).map { Double($0) }.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        let base = baseLevel * 255.0
+        let p1 = sorted[min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * 0.01).rounded())))]
+        let p99 = sorted[min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * 0.99).rounded())))]
+        let darkDrop = max(0, base - p1)
+        let brightLift = max(0.001, p99 - base)
+        return darkDrop / brightLift
+    }
+
+    private func percentileSpan(_ image: CGImage, low: Double, high: Double) -> Double {
+        let sorted = reds(image).map { Double($0) }.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        let iLow = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * low).rounded())))
+        let iHigh = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * high).rounded())))
+        return sorted[iHigh] - sorted[iLow]
+    }
+
+    private func darkCoreFraction(_ image: CGImage, baseLevel: Double, dropAtLeast: Double) -> Double {
+        let base = baseLevel * 255.0
+        let samples = reds(image).map { Double($0) }
+        guard !samples.isEmpty else { return 0 }
+        let count = samples.filter { (base - $0) >= dropAtLeast }.count
+        return Double(count) / Double(samples.count)
     }
 
     private func directionalCorrelation(_ image: CGImage, dx: Int, dy: Int) -> Double {

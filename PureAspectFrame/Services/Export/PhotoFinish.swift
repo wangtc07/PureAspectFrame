@@ -268,7 +268,7 @@ nonisolated enum PhotoFinish {
                 let primaryGrain = isotropicKernelNoise(rx, ry, seed: seed)
                 let secondaryGrain = isotropicKernelNoise(fx2, fy2, seed: seed &+ 17)
                 let microGrain = gaussianPair(x, y, seed &+ 3).0
-                let rawGrain = primaryGrain * 0.56 + secondaryGrain * 0.32 + microGrain * 0.12
+                let rawGrain = primaryGrain * 0.60 + secondaryGrain * 0.28 + microGrain * 0.12
                 let grain = softContrastGrain(rawGrain)
 
                 // 2. UV 微位移採樣：讓銳利邊緣微微融入顆粒，不產生波浪扭曲
@@ -280,19 +280,19 @@ nonisolated enum PhotoFinish {
                     y: fy + secondaryGrain * jitter
                 )
 
-                // 3. 感知均衡的暗部 / 中間調 / 高光響應權重（解決深色到中間調噪點對比突兀問題）
+                // 3. 感知均衡的暗部 / 中間調 / 高光響應權重（兼具深邃暗核、強微對比與柔和深色邊界）
                 let luma = sample.0 * 0.299 + sample.1 * 0.587 + sample.2 * 0.114
-                // 放寬暗部 toe 曲線（0.0 ~ 0.26 平滑漸入），避免深黑與深色交界處爆出刺眼白點
+                // 放寬暗部 toe 曲線（0.01 ~ 0.26 平滑漸入），避免深黑背景爆出刺眼白點，同時在中間調灰牆完全釋放顆粒微對比
                 let toe = smoothstep(0.01, 0.26, luma)
                 let shoulder = 1.0 - smoothstep(0.88, 1.0, luma)
                 let shadowMask = toe * pow(max(0, 1.0 - luma), 1.45)
                 let highMask = shoulder * pow(luma, 2.0)
                 let midMask = max(0, 1.0 - pow(max(0, 1.0 - luma), 1.8) - highMask) * smoothstep(0.05, 0.22, luma)
 
-                let zonalWeight = (shadowMask * shadow * 0.72 + midMask * midtone * 0.96 + highMask * highlight * 0.55)
-                let gain = zonalWeight * strength * 0.68
+                let zonalWeight = (shadowMask * shadow * 0.78 + midMask * midtone * 1.18 + highMask * highlight * 0.58)
+                let gain = zonalWeight * strength * 0.92
 
-                // 4. 極低色偏與對稱軟疊加（防止暗部正向亮點過度放大）
+                // 4. 極低色偏與銀鹽光學密度軟疊加（強化深色顆粒暗核層次與最黑/最白對比）
                 let chromaPair = gaussianPair(x &+ 13, y &+ 29, seed &+ 41)
                 let gChroma = grain * (1.0 - chroma) + chromaPair.0 * chroma
                 let bChroma = grain * (1.0 - chroma) + chromaPair.1 * chroma
@@ -307,16 +307,25 @@ nonisolated enum PhotoFinish {
     }
 
     private static func softContrastGrain(_ noise: Float) -> Float {
-        let scaled = noise * 1.15
-        return scaled / (1.0 + abs(scaled) * 0.42)
+        // S 型微對比展開並賦予銀鹽吸光暗核偏重：使負向暗點更紮實深邃、正向亮點清晰，重現 VSCO 豐富的深淺顆粒層次
+        let scaled = noise * 1.48
+        let sCurve = scaled / sqrt(1.0 + scaled * scaled * 0.38)
+        return sCurve < 0 ? sCurve * 1.18 : sCurve * 1.02
     }
 
     private static func filmTint(_ base: Float, _ grain: Float, _ gain: Float, luma: Float) -> UInt8 {
-        // 限制暗部色彩放大倍率，並對暗部正向亮點做非對稱軟壓縮，使深色區域與亮處顆粒對比自然均勻
-        let color = min(1.22, 0.65 + 0.35 * base / max(luma, 0.14))
-        let toneEnvelope = 0.24 + 0.76 * sqrt(max(0.02, luma)) * (1.0 - 0.35 * luma)
-        let asymmetricDamp: Float = (grain > 0 && luma < 0.28) ? (0.62 + 0.38 * (luma / 0.28)) : 1.0
-        let delta = grain * gain * 0.48 * color * toneEnvelope * asymmetricDamp
+        // 保持深色區正向亮點阻尼（不突兀），同時拉開中灰與明暗顆粒的對比跨度（P99 - P1 達 VSCO 同級 ~70 階）
+        let color = min(1.24, 0.66 + 0.34 * base / max(luma, 0.14))
+        let toneEnvelope = 0.22 + 0.88 * sqrt(max(0.02, luma)) * (1.0 - 0.30 * luma)
+        let asymmetricDamp: Float
+        if luma < 0.26 {
+            let t = luma / 0.26
+            asymmetricDamp = grain > 0 ? (0.48 + 0.52 * t) : (0.76 + 0.24 * t)
+        } else {
+            // 中間調與亮部賦予深色銀鹽暗點更立體的下沉力道，解決「只有淺色噪點、缺乏深色層次」的問題
+            asymmetricDamp = grain < 0 ? 1.12 : 1.0
+        }
+        let delta = grain * gain * 0.64 * color * toneEnvelope * asymmetricDamp
         let lifted = base + delta
         return UInt8(min(255, max(0, (lifted * 255).rounded())))
     }
