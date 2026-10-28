@@ -40,6 +40,10 @@ public struct ArtworkDetailPreviewView: View {
     @State private var showingShareSheet: Bool = false
     @State private var shareItems: [Any] = []
 
+    /// 編輯狀態：直接在預覽頁面內彈出 EditorView，消除與外層 fullScreenCover 的競爭衝突
+    @State private var editingSession: EditSession? = nil
+    @State private var isPreparingEdit: Bool = false
+
     public init(
         record: ArtworkRecord,
         onReEdit: ((ArtworkRecord, UIImage?) -> Void)? = nil,
@@ -121,6 +125,9 @@ public struct ArtworkDetailPreviewView: View {
         } message: {
             Text("刪除後將無法復原。")
         }
+        .fullScreenCover(item: $editingSession) { session in
+            EditorView(session: session)
+        }
     }
 
     // MARK: - 1. 頂部懸浮導覽列 (ChekiLens 原生風格：返回 + 日期時間藥丸 + 編輯按鈕)
@@ -164,18 +171,23 @@ public struct ArtworkDetailPreviewView: View {
 
             Spacer()
 
-            // 右側：圓形液態玻璃「編輯按鈕」（漢堡選單改為編輯按鈕，點擊進入編輯器）
+            // 右側：圓形液態玻璃「編輯按鈕」（直接在預覽內彈出編輯器）
             Button {
-                let img = loadUIImage(for: record)
-                onReEdit?(record, img)
-                dismiss()
+                prepareAndLaunchEditor(for: record)
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+                if isPreparingEdit {
+                    ProgressView()
+                        .tint(.white)
+                        .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+                } else {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+                }
             }
             .buttonStyle(.plain)
+            .disabled(isPreparingEdit)
             .accessibilityLabel("編輯")
             .accessibilityIdentifier("artwork_detail_edit_button")
         }
@@ -501,11 +513,26 @@ public struct ArtworkDetailPreviewView: View {
         }
     }
 
-    private func loadUIImage(for record: ArtworkRecord) -> UIImage? {
-        if let data = record.displayPreviewData {
-            return UIImage(data: data)
+    private func prepareAndLaunchEditor(for record: ArtworkRecord) {
+        guard !isPreparingEdit else { return }
+        isPreparingEdit = true
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+        Task {
+            let session = await ArtworkEditSessionBuilder.makeSessionAsync(for: record)
+            self.editingSession = session
+            self.isPreparingEdit = false
+            let img = loadUIImage(for: record)
+            onReEdit?(record, img)
         }
-        return nil
+    }
+
+    private func loadUIImage(for record: ArtworkRecord) -> UIImage? {
+        if let data = record.displayPreviewData, let img = UIImage(data: data) {
+            return img
+        }
+        return ArtworkExportHelper.exportImage(for: record)
     }
 
     private func datePillPrimaryString(from date: Date) -> String {

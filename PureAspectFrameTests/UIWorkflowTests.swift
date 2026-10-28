@@ -731,5 +731,38 @@ struct UIWorkflowTests {
         let pastFormatted = formatter.string(from: pastDate)
         #expect(pastFormatted.contains("2020年"))
     }
+
+    @Test func testArtworkEditSessionBuilderRestoresState() {
+        let testImage = makeTestImage()
+        let recordId = UUID()
+        let batchId = UUID()
+        var doc = FrameDocument()
+        doc.signatureText = "PureAspectFrame Studio"
+
+        var crop = CropTransform.identity
+        crop.scale = 1.35
+        crop.offsetX = 12
+        crop.offsetY = -8
+
+        let record = ArtworkRecord(
+            id: recordId,
+            title: "Test Leitz",
+            storagePolicy: .settingsOnly,
+            batchID: batchId
+        )
+        record.setSnapshot(document: doc, crops: [recordId: crop])
+
+        // 構建 EditSession
+        let session = ArtworkEditSessionBuilder.makeSession(for: record, fallbackImage: testImage)
+
+        // 驗證 session 具備 Identifiable
+        #expect(session.id == batchId)
+        #expect(session.entries.count == 1)
+        #expect(session.entries.first?.id == recordId)
+        #expect(session.committed.document.signatureText == "PureAspectFrame Studio")
+        #expect(session.committed.crops[recordId]?.scale == 1.35)
+        #expect(session.committed.crops[recordId]?.offsetX == 12)
+        #expect(session.committed.crops[recordId]?.offsetY == -8)
+    }
 }
 

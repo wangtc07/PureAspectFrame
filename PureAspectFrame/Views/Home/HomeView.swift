@@ -41,10 +41,8 @@ public struct HomeView: View {
     @State private var showingFullEditor: Bool = false
     @State private var isQuickImportMode: Bool = false
     
-    // 放大預覽與再次編輯狀態
+    // 放大預覽狀態
     @State private var previewingArtwork: ArtworkRecord? = nil
-    @State private var reEditSession: EditSession? = nil
-    @State private var showingReEditor: Bool = false
     
     // 多選與批次操作狀態
     @State private var isSelectMode: Bool = false
@@ -131,18 +129,10 @@ public struct HomeView: View {
         .fullScreenCover(item: $previewingArtwork) { record in
             ArtworkDetailPreviewView(
                 record: record,
-                onReEdit: { targetRecord, uiImg in
-                    reEditArtwork(targetRecord, image: uiImg)
-                },
                 onDelete: { targetRecord in
                     deleteSingleArtwork(targetRecord)
                 }
             )
-        }
-        .fullScreenCover(isPresented: $showingReEditor) {
-            if let session = reEditSession {
-                EditorView(session: session)
-            }
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareActivityView(activityItems: exportItems)
@@ -644,29 +634,6 @@ public struct HomeView: View {
         isSelectMode = false
     }
     
-    // MARK: - 再次編輯歷史作品
-    private func reEditArtwork(_ record: ArtworkRecord, image: UIImage?) {
-        let cg: CGImage = image?.normalizedCGImage() ?? (record.displayPreviewData.flatMap { UIImage(data: $0)?.normalizedCGImage() }) ?? DemoImageProvider.makeDemoImage()
-        
-        let entry = PhotoEntry(
-            id: record.id,
-            pixelSize: CGSize(width: cg.width, height: cg.height),
-            exif: ExifMetadata(),
-            assetLocalIdentifier: record.assetLocalIdentifier,
-            cgImage: cg
-        )
-        let editSession = EditSession(
-            entries: [entry],
-            document: record.document,
-            batchID: record.batchID ?? UUID()
-        )
-        if let crop = record.crops[record.id] {
-            editSession.editCrop(for: record.id) { $0 = crop }
-        }
-        self.reEditSession = editSession
-        self.showingReEditor = true
-    }
-
     // MARK: - 歷史作品縮圖自動補齊修復 (Lazy Backfill)
     private func repairRecordThumbnail(_ record: ArtworkRecord) async {
         if let exportData = record.exportedImageData,

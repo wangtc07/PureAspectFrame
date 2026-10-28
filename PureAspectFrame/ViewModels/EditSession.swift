@@ -384,3 +384,8 @@ public final class EditSession {
         return renderedFileURLs
     }
 }
+
+extension EditSession: Identifiable {
+    public var id: UUID { batchID }
+}
+
