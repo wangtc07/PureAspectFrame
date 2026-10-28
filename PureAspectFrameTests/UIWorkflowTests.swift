@@ -233,6 +233,53 @@ struct UIWorkflowTests {
         #expect(showDistance == true)
     }
 
+    @Test func polaroidCanvasLocksRatioAndBorderWidthOptions() {
+        #expect(ActiveOption.photoRatio.isLockedByPolaroidCanvas)
+        #expect(ActiveOption.borderWidth.isLockedByPolaroidCanvas)
+        #expect(ActiveOption.borderPerSideOrEqual.isLockedByPolaroidCanvas)
+        #expect(!ActiveOption.borderCanvasAspect.isLockedByPolaroidCanvas)
+        #expect(!ActiveOption.photoCrop.isLockedByPolaroidCanvas)
+    }
+
+    @Test func previewGestureTipCanBeResetInDeveloperMode() {
+        let defaults = UserDefaults(suiteName: "preview-gesture-tip-tests")!
+        defaults.removePersistentDomain(forName: "preview-gesture-tip-tests")
+        #expect(!EditorGestureTips.hasSeenPreviewGestures(defaults: defaults))
+        EditorGestureTips.markPreviewGesturesSeen(defaults: defaults)
+        #expect(EditorGestureTips.hasSeenPreviewGestures(defaults: defaults))
+        EditorGestureTips.resetPreviewGesturesTip(defaults: defaults)
+        #expect(!EditorGestureTips.hasSeenPreviewGestures(defaults: defaults))
+        #expect(EditorGestureTips.tipMessage.contains("長按照片"))
+    }
+
+    @Test func landscapeCanvasMustNotReusePortraitReferenceFit() {
+        let portrait = CGSize(width: 1000, height: 1250)
+        let landscape = CGSize(width: 1500, height: 1000)
+        let slot = CGSize(width: 390, height: 700)
+        let portraitFit = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: portrait,
+            reservedBottom: 200,
+            referenceFit: 0
+        )
+        let stale = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: landscape,
+            reservedBottom: 200,
+            referenceFit: portraitFit.paintFit
+        )
+        let fresh = CanvasStageView.fitPlacement(
+            slotSize: slot,
+            canvasSize: landscape,
+            reservedBottom: 200,
+            referenceFit: 0
+        )
+        #expect(landscape.width * stale.paintFit > slot.width)
+        #expect(fresh.scale == 1)
+        #expect(landscape.width * fresh.paintFit <= slot.width - 24 + 0.01)
+        #expect(fresh.center.x == slot.width / 2)
+    }
+
     @Test func canvasShrinksUniformlyAroundTheRemainingCenter() {
         let canvas = CGSize(width: 1000, height: 1250)
         let slot = CGSize(width: 390, height: 500)

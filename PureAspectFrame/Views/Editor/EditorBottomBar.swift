@@ -62,7 +62,11 @@ public struct EditorBottomBar: View {
         VStack(spacing: 12) {
             // 選項列：比例、裁切、旋轉
             HStack(spacing: 32) {
-                optionIconButton(icon: "aspectratio", label: "比例") {
+                optionIconButton(
+                    icon: "aspectratio",
+                    label: "比例",
+                    enabled: !session.displayedDocument.layers.isPolaroidCanvas
+                ) {
                     if session.activeDraft == nil {
                         session.enter(.photo)
                     }
@@ -82,7 +86,7 @@ public struct EditorBottomBar: View {
                     if session.activeDraft == nil {
                         session.enter(.photo)
                     }
-                    session.rotateSelectedPhoto()
+                    session.rotateComposition90Clockwise()
                 }
             }
             .frame(height: 56)
@@ -389,7 +393,15 @@ public struct EditorBottomBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 20) {
                     ForEach(optionsForTarget(target), id: \.self) { opt in
-                        optionIconButton(icon: iconForOption(opt), label: labelForOption(opt)) {
+                        let polaroid = session.displayedDocument.layers.isPolaroidCanvas
+                        let isRatio = borderSizingIsRatio(for: target)
+                        let locked = (polaroid && opt.isLockedByPolaroidCanvas)
+                            || (isRatio && opt == .borderPerSideOrEqual)
+                        optionIconButton(
+                            icon: iconForOption(opt),
+                            label: labelForOption(opt),
+                            enabled: !locked
+                        ) {
                             session.beginOption()
                             currentLevel = .adjust(target, opt)
                         }
@@ -477,19 +489,30 @@ public struct EditorBottomBar: View {
     }
 
     // MARK: - 輔助函式
-    private func optionIconButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func optionIconButton(
+        icon: String,
+        label: String,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            guard enabled else { return }
+            action()
+        } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 20))
                     .frame(width: 40, height: 40)
-                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .background(Color.primary.opacity(enabled ? 0.06 : 0.03), in: Circle())
                 Text(label)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(enabled ? .secondary : Color.secondary.opacity(0.45))
             }
+            .opacity(enabled ? 1 : 0.45)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityAddTraits(enabled ? [] : .isStaticText)
     }
 
     private func titleForTarget(_ target: ToolTarget) -> String {
@@ -510,6 +533,14 @@ public struct EditorBottomBar: View {
             case .split: return "切割"
             }
         }
+    }
+
+    private func borderSizingIsRatio(for target: ToolTarget) -> Bool {
+        let layers = session.displayedDocument.layers
+        if case .existing(.border(let id)) = target {
+            return layers.border(id)?.sizing.isRatio == true
+        }
+        return layers.borders.last?.sizing.isRatio == true
     }
 
     private func optionsForTarget(_ target: ToolTarget) -> [ActiveOption] {

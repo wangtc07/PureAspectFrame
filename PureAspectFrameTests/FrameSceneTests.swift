@@ -81,6 +81,39 @@ struct FrameSceneTests {
         #expect(portrait.canvasSize == PixelRect(x: 0, y: 0, width: 1080, height: 1350))
         #expect(abs(portrait.unitCanvas.width / portrait.unitCanvas.height - 0.8) < 1e-6)
         #expect(stack.border(follower)?.sizing.ratioSizing?.aspect == .r4x5)
+
+        try stack.setCanvasAspect(.r3x2, on: driver)
+        let landscapeRatio = FrameScene(document: FrameDocument(layers: stack), photoPixelSize: landscape)
+        #expect(landscapeRatio.canvasSize.width > landscapeRatio.canvasSize.height)
+        #expect(abs(landscapeRatio.unitCanvas.width / landscapeRatio.unitCanvas.height - 1.5) < 1e-6)
+
+        try stack.toggleCanvasOrientation(on: driver)
+        #expect(stack.border(driver)?.sizing.ratioSizing?.rotated == true)
+        #expect(stack.border(follower)?.sizing.ratioSizing?.rotated == true)
+        let rotated = FrameScene(document: FrameDocument(layers: stack), photoPixelSize: landscape)
+        #expect(rotated.canvasSize.height > rotated.canvasSize.width)
+        #expect(abs(rotated.unitCanvas.width / rotated.unitCanvas.height - 2.0 / 3.0) < 1e-6)
+    }
+
+    @Test func polaroidMiniLocksImageWindowToFilmGeometry() throws {
+        var stack = LayerStack()
+        let id = try stack.addBorder(
+            color: .white,
+            sizing: ratio(.polaroidMini, minimum: 20, role: .drives)
+        )
+        let scene = FrameScene(document: FrameDocument(layers: stack), photoPixelSize: landscape)
+        #expect(stack.border(id)?.sizing.ratioSizing?.aspect == .polaroidMini)
+        #expect(abs(scene.unitCanvas.width / scene.unitCanvas.height - 54.0 / 86.0) < 1e-6)
+        #expect(abs(scene.unitDisplay.minX - 4.0 / 86.0) < 1e-6)
+        #expect(abs(scene.unitDisplay.minY - 4.0 / 86.0) < 1e-6)
+        #expect(abs(scene.unitDisplay.width - 46.0 / 86.0) < 1e-6)
+        #expect(abs(scene.unitDisplay.height - 62.0 / 86.0) < 1e-6)
+        // 下邊厚白邊：片幅高的約 20/86，不受邊寬 20% 最小值影響。
+        #expect(scene.unitDisplay.maxY < 0.8)
+        #expect(scene.ringFrames.first?.outer == scene.canvasSize)
+        let bottom = scene.canvasSize.height - scene.display.maxY
+        let top = scene.display.y
+        #expect(bottom > top * 3)
     }
 
     @Test func w4SamplesStayPutWhenNestedRingsMove() throws {

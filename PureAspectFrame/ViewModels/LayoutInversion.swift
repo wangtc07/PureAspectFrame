@@ -137,6 +137,7 @@ public nonisolated func invertCropTransform(
     return CropTransform(
         scale: newScale,
         offsetX: clampedOffsetX,
-        offsetY: clampedOffsetY
+        offsetY: clampedOffsetY,
+        quarterTurns: currentCrop.quarterTurns
     )
 }

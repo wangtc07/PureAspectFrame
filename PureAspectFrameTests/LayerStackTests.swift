@@ -77,6 +77,12 @@ struct LayerStackTests {
 
         let driverColor = stack.border(driver)?.color
         let narrowColor = stack.border(narrow)?.color
+        #expect(!stack.isPolaroidCanvas)
+        try stack.setCanvasAspect(.polaroidMini, on: driver)
+        #expect(stack.isPolaroidCanvas)
+        try stack.setCanvasAspect(.r4x5, on: driver)
+        #expect(!stack.isPolaroidCanvas)
+
         try stack.setCanvasAspect(.r3x2, on: narrow)
         #expect(stack.driverID == narrow)
         #expect(stack.border(driver)?.sizing.ratioSizing?.role == .detached)

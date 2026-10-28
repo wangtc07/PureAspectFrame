@@ -26,6 +26,19 @@ public nonisolated struct PixelRect: Equatable, Sendable {
     public var cgRect: CGRect {
         CGRect(x: x, y: y, width: width, height: height)
     }
+
+    /// 左上原點、順時針 90°：(x,y) → (H-y,x)，畫布變 (H,W)。
+    fileprivate func rotated90Clockwise(oldCanvasHeight: Int) -> PixelRect {
+        let c0 = (x: oldCanvasHeight - y, y: x)
+        let c1 = (x: oldCanvasHeight - y, y: x + width)
+        let c2 = (x: oldCanvasHeight - (y + height), y: x)
+        let c3 = (x: oldCanvasHeight - (y + height), y: x + width)
+        let minX = min(c0.x, c1.x, c2.x, c3.x)
+        let maxX = max(c0.x, c1.x, c2.x, c3.x)
+        let minY = min(c0.y, c1.y, c2.y, c3.y)
+        let maxY = max(c0.y, c1.y, c2.y, c3.y)
+        return PixelRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
 }
 
 public nonisolated struct RingFrame: Equatable, Sendable {
@@ -38,6 +51,19 @@ public nonisolated struct RingFrame: Equatable, Sendable {
     public var bottom: Int
     public var left: Int
     public var right: Int
+
+    fileprivate func rotated90Clockwise(oldCanvasHeight: Int) -> RingFrame {
+        RingFrame(
+            id: id,
+            outer: outer.rotated90Clockwise(oldCanvasHeight: oldCanvasHeight),
+            color: color,
+            opacity: opacity,
+            top: left,
+            bottom: right,
+            left: bottom,
+            right: top
+        )
+    }
 }
 
 public nonisolated struct InfoFrame: Equatable, Sendable {
@@ -76,6 +102,40 @@ public nonisolated struct InfoFrame: Equatable, Sendable {
         self.textColor = textColor
         self.signatureImageRect = signatureImageRect
     }
+
+    fileprivate func rotated90Clockwise(oldCanvasHeight: CGFloat) -> InfoFrame {
+        InfoFrame(
+            slot: slot.rotated90Clockwise,
+            barTop: barTop,
+            barBottom: barBottom,
+            textRect: textRect.rotated90Clockwise(oldCanvasHeight: oldCanvasHeight),
+            textRects: textRects.map { $0.rotated90Clockwise(oldCanvasHeight: oldCanvasHeight) },
+            unrotatedSize: CGSize(width: unrotatedSize.height, height: unrotatedSize.width),
+            placedSize: CGSize(width: placedSize.height, height: placedSize.width),
+            renderedTexts: renderedTexts,
+            textColor: textColor,
+            signatureImageRect: signatureImageRect?.rotated90Clockwise(oldCanvasHeight: oldCanvasHeight)
+        )
+    }
+}
+
+private extension CGRect {
+    func rotated90Clockwise(oldCanvasHeight: CGFloat) -> CGRect {
+        let corners = [
+            CGPoint(x: minX, y: minY),
+            CGPoint(x: maxX, y: minY),
+            CGPoint(x: minX, y: maxY),
+            CGPoint(x: maxX, y: maxY)
+        ].map { CGPoint(x: oldCanvasHeight - $0.y, y: $0.x) }
+        let xs = corners.map(\.x)
+        let ys = corners.map(\.y)
+        return CGRect(
+            x: xs.min() ?? 0,
+            y: ys.min() ?? 0,
+            width: (xs.max() ?? 0) - (xs.min() ?? 0),
+            height: (ys.max() ?? 0) - (ys.min() ?? 0)
+        )
+    }
 }
 
 public nonisolated enum HitTarget: Equatable, Sendable {
@@ -98,11 +158,16 @@ public nonisolated struct FrameScene: Equatable, Sendable {
     public var infoFrames: [InfoFrame]
     public var slices: [PixelRect]
     public var guideXs: [Int]
+    public var guideYs: [Int]
     public var fileGap: Int
     public var frostRadiusPixels: Int
     public var backgroundColor: RGBColor
     public var signatureImagePNG: Data?
     public var exif: ExifMetadata?
+    /// 裁切內容旋轉次數；顯示窗幾何仍依 imageRatio，不因內容旋轉而改。
+    public var contentQuarterTurns: Int
+    /// 全體構圖旋轉次數；場景幾何已轉到此朝向。
+    public var compositionQuarterTurns: Int
 
     public init(
         document: FrameDocument,
@@ -112,19 +177,29 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         exif: ExifMetadata? = nil
     ) {
         self.exif = exif
+        self.contentQuarterTurns = crop.quarterTurns
+        let compositionTurns = ((document.compositionQuarterTurns % 4) + 4) % 4
+        self.compositionQuarterTurns = compositionTurns
         let pixelAspect = photoPixelSize.height > 0 ? photoPixelSize.width / photoPixelSize.height : 1
-        let photoAspect = document.layers.photo.imageRatio.widthOverHeight(photoAspect: pixelAspect)
+        let photoAspect = document.layers.photo.imageRatio.widthOverHeight(
+            photoAspect: pixelAspect,
+            rotated: document.layers.photo.ratioRotated
+        )
+        let coverAspect = crop.orientedPixelAspect(nativeAspect: pixelAspect)
         let requested = EdgeFractions.widest(of: document.layers.borders)
-        let canvasAspect = document.layers.borders.first { $0.sizing.isDriving }?.sizing.ratioSizing?.aspect
-        let kMax = largestUniformScale(edges: requested, photoAspect: photoAspect, canvasAspect: canvasAspect)
+        let driving = document.layers.borders.first { $0.sizing.isDriving }?.sizing.ratioSizing
+        let canvasDrive = driving.map {
+            CanvasDrive(widthOverHeight: $0.widthOverHeight, fixedDisplay: $0.polaroidUnitDisplay)
+        }
+        let kMax = largestUniformScale(edges: requested, photoAspect: photoAspect, canvasDrive: canvasDrive)
         let k = min(1, kMax)
         let edges = requested.scaled(by: k)
-        let unit = unitLayout(edges: edges, photoAspect: photoAspect, canvasAspect: canvasAspect)
+        let unit = unitLayout(edges: edges, photoAspect: photoAspect, canvasDrive: canvasDrive)
             ?? UnitLayout(canvas: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGRect(x: 0, y: 0, width: 1, height: 1))
 
         let splitCount = document.layers.split?.count ?? 1
         let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels, splitCount: splitCount)
-        let driven = canvasAspect != nil
+        let driven = canvasDrive != nil
         let pixel = pixelLayout(
             unit: unit,
             edges: edges,
@@ -140,7 +215,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         longEdgePixels = longEdge
         imageRect = imageRectCovering(
             display: pixel.display,
-            pixelAspect: pixelAspect,
+            pixelAspect: coverAspect,
             crop: crop
         )
         ringFrames = makeRingFrames(
@@ -166,6 +241,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         let split = splitLayout(document: document, canvas: pixel.canvas, longEdge: longEdge)
         slices = split.slices
         guideXs = split.guides
+        guideYs = []
         fileGap = split.gap
         if let frost = document.background.frostRadius {
             frostRadiusPixels = roundToInt(frost.value / 100 * Double(longEdge))
@@ -174,6 +250,28 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         }
         backgroundColor = document.background.color
         signatureImagePNG = document.signatureImagePNG
+
+        if compositionTurns != 0 {
+            applyCompositionRotationInPlace(turns: compositionTurns)
+        }
+    }
+
+    /// 將像素幾何順時針轉 turns 次；unitCanvas／unitDisplay 維持作者座標供輸出解析度計算。
+    private mutating func applyCompositionRotationInPlace(turns: Int) {
+        let count = ((turns % 4) + 4) % 4
+        guard count != 0 else { return }
+        for _ in 0..<count {
+            let oldSize = CGSize(width: canvasSize.width, height: canvasSize.height)
+            canvasSize = PixelRect(x: 0, y: 0, width: canvasSize.height, height: canvasSize.width)
+            display = display.rotated90Clockwise(oldCanvasHeight: Int(oldSize.height))
+            imageRect = imageRect.rotated90Clockwise(oldCanvasHeight: oldSize.height)
+            ringFrames = ringFrames.map { $0.rotated90Clockwise(oldCanvasHeight: Int(oldSize.height)) }
+            infoFrames = infoFrames.map { $0.rotated90Clockwise(oldCanvasHeight: oldSize.height) }
+            slices = slices.map { $0.rotated90Clockwise(oldCanvasHeight: Int(oldSize.height)) }
+            let oldGuides = guideXs
+            guideXs = guideYs.map { Int(oldSize.height) - $0 }
+            guideYs = oldGuides
+        }
     }
 
     public init(
@@ -268,19 +366,19 @@ private nonisolated struct EdgeFractions: Equatable {
 private nonisolated struct UnitLayout {
     var canvas: CGRect
     var display: CGRect
+    /// 拍立得等固定窗：像素層直接放大單位窗，不再依邊寬百分比重算。
+    var locksDisplay: Bool
+
+    init(canvas: CGRect, display: CGRect, locksDisplay: Bool = false) {
+        self.canvas = canvas
+        self.display = display
+        self.locksDisplay = locksDisplay
+    }
 }
 
-private nonisolated func widthOverHeight(_ aspect: CanvasAspect) -> Double {
-    switch aspect {
-    case .r1x1: return 1
-    case .r4x5: return 4.0 / 5.0
-    case .r3x2: return 3.0 / 2.0
-    case .r9x16: return 9.0 / 16.0
-    case .r3x4: return 3.0 / 4.0
-    case .polaroidMini: return 54.0 / 86.0
-    case .polaroidSquare: return 72.0 / 86.0
-    case .polaroidWide: return 108.0 / 86.0
-    }
+private nonisolated struct CanvasDrive {
+    var widthOverHeight: Double
+    var fixedDisplay: CGRect?
 }
 
 private nonisolated func roundToInt(_ value: Double) -> Int {
@@ -290,13 +388,17 @@ private nonisolated func roundToInt(_ value: Double) -> Int {
 private nonisolated func unitLayout(
     edges: EdgeFractions,
     photoAspect: Double,
-    canvasAspect: CanvasAspect?
+    canvasDrive: CanvasDrive?
 ) -> UnitLayout? {
     let aspect = photoAspect > 0 ? photoAspect : 1
-    if let canvasAspect {
-        let ratio = widthOverHeight(canvasAspect)
+    if let canvasDrive {
+        let ratio = canvasDrive.widthOverHeight > 0 ? canvasDrive.widthOverHeight : 1
         let canvasW = ratio >= 1 ? 1 : ratio
         let canvasH = ratio >= 1 ? 1 / ratio : 1
+        let canvas = CGRect(x: 0, y: 0, width: canvasW, height: canvasH)
+        if let fixed = canvasDrive.fixedDisplay, fixed.width > 0, fixed.height > 0 {
+            return UnitLayout(canvas: canvas, display: fixed, locksDisplay: true)
+        }
         let innerW = canvasW - edges.left - edges.right
         let innerH = canvasH - edges.top - edges.bottom
         guard innerW > 1e-9, innerH > 1e-9 else { return nil }
@@ -310,10 +412,7 @@ private nonisolated func unitLayout(
             display = CGRect(x: edges.left + slack / 2, y: edges.top, width: width, height: innerH)
         }
         guard display.width > 0, display.height > 0 else { return nil }
-        return UnitLayout(
-            canvas: CGRect(x: 0, y: 0, width: canvasW, height: canvasH),
-            display: display
-        )
+        return UnitLayout(canvas: canvas, display: display, locksDisplay: false)
     }
 
     let photoW = 1 - edges.left - edges.right
@@ -339,15 +438,16 @@ private nonisolated func unitLayout(
 private nonisolated func largestUniformScale(
     edges: EdgeFractions,
     photoAspect: Double,
-    canvasAspect: CanvasAspect?
+    canvasDrive: CanvasDrive?
 ) -> Double {
+    if canvasDrive?.fixedDisplay != nil { return 1 }
     let maxEdge = edges.maximum
     let upper = maxEdge > 0 ? 0.5 / maxEdge : 1
     func fits(_ scale: Double) -> Bool {
         guard let layout = unitLayout(
             edges: edges.scaled(by: scale),
             photoAspect: photoAspect,
-            canvasAspect: canvasAspect
+            canvasDrive: canvasDrive
         ) else { return false }
         let displayShort = min(layout.display.width, layout.display.height)
         let canvasShort = min(layout.canvas.width, layout.canvas.height)
@@ -415,6 +515,16 @@ private nonisolated func pixelLayout(
             canvasH = longEdge
             canvasW = max(1, roundToInt(Double(longEdge) * ratio))
         }
+        let canvas = PixelRect(x: 0, y: 0, width: canvasW, height: canvasH)
+        if unit.locksDisplay {
+            let locked = PixelRect(
+                x: roundToInt(unit.display.origin.x * Double(longEdge)),
+                y: roundToInt(unit.display.origin.y * Double(longEdge)),
+                width: max(0, roundToInt(unit.display.width * Double(longEdge))),
+                height: max(0, roundToInt(unit.display.height * Double(longEdge)))
+            )
+            return PixelLayout(canvas: canvas, display: clampDisplay(locked, to: canvas))
+        }
         let left = roundToInt(edges.left * Double(longEdge))
         let right = roundToInt(edges.right * Double(longEdge))
         let top = roundToInt(edges.top * Double(longEdge))
@@ -426,7 +536,7 @@ private nonisolated func pixelLayout(
             height: max(0, canvasH - top - bottom)
         )
         return PixelLayout(
-            canvas: PixelRect(x: 0, y: 0, width: canvasW, height: canvasH),
+            canvas: canvas,
             display: fit(photoAspect: aspect, in: inner)
         )
     }
@@ -477,6 +587,14 @@ private nonisolated func fit(photoAspect: Double, in inner: PixelRect) -> PixelR
         slack += 1
     }
     return PixelRect(x: inner.x + slack / 2, y: inner.y, width: displayW, height: displayH)
+}
+
+private nonisolated func clampDisplay(_ display: PixelRect, to canvas: PixelRect) -> PixelRect {
+    let x0 = max(canvas.x, display.x)
+    let y0 = max(canvas.y, display.y)
+    let x1 = min(canvas.maxX, display.maxX)
+    let y1 = min(canvas.maxY, display.maxY)
+    return PixelRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
 }
 
 private nonisolated func imageRectCovering(display: PixelRect, pixelAspect: Double, crop: CropTransform) -> CGRect {
@@ -543,9 +661,13 @@ private nonisolated func outerRect(
     let bottom = minimum.height
     let expanded: PixelRect
     if let sizing = ring.sizing.ratioSizing, sizing.role != .detached {
+        if sizing.aspect.isPolaroid {
+            // 拍立得白邊由實體片幅決定，整張畫布都是這一圈的外框。
+            return canvas
+        }
         let minW = display.width + left + right
         let minH = display.height + top + bottom
-        let aspect = widthOverHeight(sizing.aspect)
+        let aspect = sizing.widthOverHeight
         var width = max(Double(minW), Double(minH) * aspect)
         var height = width / aspect
         if height < Double(minH) {

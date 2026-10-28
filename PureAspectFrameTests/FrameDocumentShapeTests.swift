@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import PureAspectFrame
@@ -9,16 +10,23 @@ struct FrameDocumentShapeTests {
             lensOverride: LensOverride(lensName: "Noctilux", focalLengthMillimeters: 50)
         )
         let labels = Set(Mirror(reflecting: document).children.compactMap(\.label))
-        #expect(labels == ["layers", "background", "signatureText", "signatureImagePNG", "lensOverride", "output"])
+        #expect(labels == [
+            "layers", "background", "signatureText", "signatureImagePNG",
+            "lensOverride", "output", "compositionQuarterTurns"
+        ])
         #expect(FrameDocument.schemaVersion == 3)
 
         let data = try JSONEncoder().encode(document)
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(object.keys) == ["layers", "background", "signatureText", "lensOverride", "output"])
+        #expect(Set(object.keys) == [
+            "layers", "background", "signatureText", "lensOverride", "output", "compositionQuarterTurns"
+        ])
 
         let empty = try JSONEncoder().encode(FrameDocument())
         let emptyObject = try #require(JSONSerialization.jsonObject(with: empty) as? [String: Any])
-        #expect(Set(emptyObject.keys) == ["layers", "background", "signatureText", "lensOverride", "output"])
+        #expect(Set(emptyObject.keys) == [
+            "layers", "background", "signatureText", "lensOverride", "output", "compositionQuarterTurns"
+        ])
         #expect(emptyObject["lensOverride"] is NSNull)
     }
 
@@ -47,8 +55,12 @@ struct FrameDocumentShapeTests {
     @Test func photoLayerCodingKeysOmitCropAndCanvas() throws {
         #expect(PhotoLayer.CodingKeys(stringValue: "crop") == nil)
         #expect(PhotoLayer.CodingKeys(stringValue: "canvas") == nil)
-        let names = [PhotoLayer.CodingKeys.imageRatio.stringValue, PhotoLayer.CodingKeys.cornerRadius.stringValue]
-        #expect(names == ["imageRatio", "cornerRadius"])
+        let names = [
+            PhotoLayer.CodingKeys.imageRatio.stringValue,
+            PhotoLayer.CodingKeys.ratioRotated.stringValue,
+            PhotoLayer.CodingKeys.cornerRadius.stringValue
+        ]
+        #expect(names == ["imageRatio", "ratioRotated", "cornerRadius"])
 
         let data = try JSONEncoder().encode(FrameDocument())
         let text = String(decoding: data, as: UTF8.self)
@@ -89,7 +101,26 @@ struct FrameDocumentShapeTests {
         #expect(ImageRatio.original.widthOverHeight(photoAspect: 2.0 / 3.0) == 2.0 / 3.0)
         #expect(ImageRatio.r1x1.widthOverHeight(photoAspect: 1.5) == 1)
         #expect(ImageRatio.r4x5.widthOverHeight(photoAspect: 1.5) == 4.0 / 5.0)
+        #expect(ImageRatio.r4x5.widthOverHeight(photoAspect: 1.5, rotated: true) == 5.0 / 4.0)
+        #expect(ImageRatio.r4x5.displayName(rotated: true) == "5:4")
         #expect(ImageRatio.r3x2.widthOverHeight(photoAspect: 1.5) == 3.0 / 2.0)
+        #expect(ImageRatio.r3x2.widthOverHeight(photoAspect: 1.5, rotated: true) == 2.0 / 3.0)
+        #expect(!ImageRatio.r1x1.canRotate)
+        #expect(ImageRatio.r4x5.canRotate)
+        #expect(CanvasAspect.r3x2.widthOverHeight() == 3.0 / 2.0)
+        #expect(CanvasAspect.r3x2.widthOverHeight(rotated: true) == 2.0 / 3.0)
+        #expect(CanvasAspect.r3x2.displayName(rotated: true) == "2:3")
+        #expect(!CanvasAspect.r1x1.canRotate)
+
+        let mini = CanvasAspect.polaroidMini.polaroidUnitDisplay()
+        #expect(mini != nil)
+        #expect(abs((mini?.minX ?? 0) - 4.0 / 86.0) < 1e-9)
+        #expect(abs((mini?.minY ?? 0) - 4.0 / 86.0) < 1e-9)
+        #expect(abs((mini?.width ?? 0) - 46.0 / 86.0) < 1e-9)
+        #expect(abs((mini?.height ?? 0) - 62.0 / 86.0) < 1e-9)
+        let miniRotated = CanvasAspect.polaroidMini.polaroidUnitDisplay(rotated: true)
+        #expect(abs((miniRotated?.width ?? 0) - 62.0 / 86.0) < 1e-9)
+        #expect(abs((miniRotated?.height ?? 0) - 46.0 / 86.0) < 1e-9)
         #expect(ImageRatio.r16x9.widthOverHeight(photoAspect: 1.5) == 16.0 / 9.0)
         #expect(ImageRatio.r9x16.widthOverHeight(photoAspect: 1.5) == 9.0 / 16.0)
     }

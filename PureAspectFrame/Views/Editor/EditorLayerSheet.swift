@@ -111,7 +111,7 @@ public struct EditorLayerSheet: View {
                 case .perSide:
                     return "邊框 (逐邊)"
                 case .ratio(let r):
-                    return "邊框 (\(r.aspect.displayName))"
+                    return "邊框 (\(r.aspect.displayName(rotated: r.rotated)))"
                 }
             }
             return "邊框"

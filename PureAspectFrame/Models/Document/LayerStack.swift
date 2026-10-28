@@ -60,6 +60,11 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
         borders.first { $0.sizing.isDriving }?.id
     }
 
+    /// 驅動圈為拍立得時，圖窗尺寸／位置固定，相關調整應禁用。
+    public var isPolaroidCanvas: Bool {
+        borders.first { $0.sizing.isDriving }?.sizing.ratioSizing?.aspect.isPolaroid == true
+    }
+
     public func border(_ id: BorderRing.ID) -> BorderRing? {
         borders.first { $0.id == id }
     }
@@ -144,23 +149,66 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
         guard let index = index(of: id) else { throw LayerEditError.missingBorder }
         let previousDriver = driverID
         if previousDriver == id {
-            updateAspect(aspect, at: index)
-            syncFollowers(of: id, to: aspect)
+            updateAspect(aspect, rotated: false, at: index)
+            syncFollowers(of: id, to: aspect, rotated: false)
             return
         }
 
         let minimum = borders[index].sizing.convertedToPerSide()
-        borders[index].sizing = .ratio(RatioSizing(aspect: aspect, minimum: minimum, role: .drives))
+        borders[index].sizing = .ratio(
+            RatioSizing(aspect: aspect, minimum: minimum, role: .drives, rotated: false)
+        )
         if let previousDriver, let driverIndex = self.index(of: previousDriver) {
             setRole(.detached, at: driverIndex)
         }
         var links: [BorderRing.ID: BorderRing.ID] = [:]
         for (follower, source) in ratioLinks where follower != id && source == previousDriver {
             guard let followerIndex = self.index(of: follower) else { continue }
-            setLive(aspect, source: id, at: followerIndex)
+            setLive(aspect, rotated: false, source: id, at: followerIndex)
             links[follower] = id
         }
         ratioLinks = links
+    }
+
+    public mutating func toggleCanvasOrientation(on id: BorderRing.ID) throws {
+        guard let index = index(of: id) else { throw LayerEditError.missingBorder }
+        guard case .ratio(var sizing) = borders[index].sizing else { return }
+        guard sizing.aspect.canRotate else { return }
+        guard sizing.role == .drives || sizing.role == .detached else { return }
+        sizing.rotated.toggle()
+        borders[index].sizing = .ratio(sizing)
+        if sizing.role == .drives {
+            syncFollowers(of: id, to: sizing.aspect, rotated: sizing.rotated)
+        }
+    }
+
+    /// 含邊框／資訊欄的全體構圖順時針 90°（與裁切「只轉相片內容」不同）。
+    public mutating func rotateComposition90Clockwise() {
+        for index in borders.indices {
+            switch borders[index].sizing {
+            case .equal:
+                break
+            case .perSide(let edges):
+                borders[index].sizing = .perSide(edges.rotated90Clockwise)
+            case .ratio(var sizing):
+                if sizing.aspect.canRotate {
+                    sizing.rotated.toggle()
+                }
+                sizing.minimum = sizing.minimum.rotated90Clockwise
+                borders[index].sizing = .ratio(sizing)
+                if sizing.role == .drives {
+                    syncFollowers(of: borders[index].id, to: sizing.aspect, rotated: sizing.rotated)
+                }
+            }
+        }
+        if photo.imageRatio.canRotate {
+            photo.ratioRotated.toggle()
+        }
+        var rotatedInfos: [InfoSlot: InfoBar] = [:]
+        for (slot, bar) in infos {
+            rotatedInfos[slot.rotated90Clockwise] = bar
+        }
+        infos = rotatedInfos
     }
 
     public mutating func linkRatio(follower: BorderRing.ID, source: BorderRing.ID) throws {
@@ -178,10 +226,10 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
         if follower == source || sourceIsFollowed || sourceAlreadyFollows {
             throw LayerEditError.sourceCannotFollow
         }
-        guard let aspect = borders[sourceIndex].sizing.ratioSizing?.aspect else {
+        guard let sourceSizing = borders[sourceIndex].sizing.ratioSizing else {
             throw LayerEditError.sourceMustBeDriver
         }
-        setLive(aspect, source: source, at: followerIndex)
+        setLive(sourceSizing.aspect, rotated: sourceSizing.rotated, source: source, at: followerIndex)
         ratioLinks[follower] = source
     }
 
@@ -207,7 +255,7 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
             }
             return
         }
-        guard let aspect = border(driver.id)?.sizing.ratioSizing?.aspect else {
+        guard let driverSizing = border(driver.id)?.sizing.ratioSizing else {
             ratioLinks = [:]
             return
         }
@@ -218,7 +266,8 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
             case .drives:
                 continue
             case .live(let source) where source == driver.id && borders[index].id != driver.id:
-                sizing.aspect = aspect
+                sizing.aspect = driverSizing.aspect
+                sizing.rotated = driverSizing.rotated
                 sizing.role = .live(driver.id)
                 borders[index].sizing = .ratio(sizing)
                 links[borders[index].id] = driver.id
@@ -254,24 +303,32 @@ public nonisolated struct LayerStack: Codable, Equatable, Sendable {
         borders.firstIndex { $0.id == id }
     }
 
-    private mutating func updateAspect(_ aspect: CanvasAspect, at index: Int) {
+    private mutating func updateAspect(_ aspect: CanvasAspect, rotated: Bool, at index: Int) {
         guard case .ratio(var sizing) = borders[index].sizing else { return }
         sizing.aspect = aspect
+        sizing.rotated = rotated
         borders[index].sizing = .ratio(sizing)
     }
 
-    private mutating func syncFollowers(of source: BorderRing.ID, to aspect: CanvasAspect) {
+    private mutating func syncFollowers(of source: BorderRing.ID, to aspect: CanvasAspect, rotated: Bool) {
         for index in borders.indices {
             guard case .ratio(var sizing) = borders[index].sizing else { continue }
             guard case .live(let liveSource) = sizing.role, liveSource == source else { continue }
             sizing.aspect = aspect
+            sizing.rotated = rotated
             borders[index].sizing = .ratio(sizing)
         }
     }
 
-    private mutating func setLive(_ aspect: CanvasAspect, source: BorderRing.ID, at index: Int) {
+    private mutating func setLive(
+        _ aspect: CanvasAspect,
+        rotated: Bool,
+        source: BorderRing.ID,
+        at index: Int
+    ) {
         guard case .ratio(var sizing) = borders[index].sizing else { return }
         sizing.aspect = aspect
+        sizing.rotated = rotated
         sizing.role = .live(source)
         borders[index].sizing = .ratio(sizing)
     }

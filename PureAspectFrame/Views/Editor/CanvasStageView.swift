@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 上方主畫布舞台視圖 (Aspect-Fit 完整全覽、單一排版引擎 FrameScene + FramePainter 驅動、嚴格隔離手勢 E21)
 public struct CanvasStageView: View {
@@ -17,10 +20,19 @@ public struct CanvasStageView: View {
     @State private var stageZoomOffset: CGSize = .zero
     @State private var stageBaseScale: CGFloat = 1.0
     @State private var stageBaseOffset: CGSize = .zero
+    /// 長按照片進入的臨時裁切；雙擊套用，點空白取消並還原。
+    @State private var isQuickCropping = false
+    @State private var quickCropCheckpoint: CropTransform?
+    /// 裁切期間凍結／只擴大的出血繪製範圍，避免跟手重算外框造成邊框晃動。
+    @State private var cropBleedBounds: CGRect?
+    @AppStorage(EditorGestureTips.tipSeenKey) private var hasSeenGestureTip = false
+    @State private var showGestureTip = false
     /// 底部編輯欄與鍵盤佔掉的高度。畫布座標維持不變，只依這個高度重算中心與比例。
     var reservedBottom: CGFloat
     /// 鍵盤動畫進行中不改繪製基準，避免寬高跟著動畫重排。
     var referenceLocked: Bool
+    /// 正式「裁切」調整層雙擊套用時回呼（確認選項並回到上一層）。
+    var onConfirmCropOption: (() -> Void)?
     /// 鍵盤收合時的適配比例。縮小與復原都相對這張完整圖做中心縮放，避免重排寬高。
     @State private var referenceFit: CGFloat = 0
 
@@ -60,11 +72,63 @@ public struct CanvasStageView: View {
         )
     }
 
-    private var isCropping: Bool {
+    /// 裁切出血可超出畫布，但版面錨點始終是畫布本身，避免邊框被內容外擴推走。
+    public struct CropBleedLayout: Equatable {
+        public var contentRect: CGRect
+        public var contentOrigin: CGPoint
+        /// 繪製層左上對應 contentOrigin；偏移此值後 scene (0,0) 對準版面左上。
+        public var paintAlignOffset: CGSize
+    }
+
+    public static func cropBleedLayout(
+        canvasSize: CGSize,
+        imageRect: CGRect,
+        expandForCrop: Bool
+    ) -> CropBleedLayout {
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
+        let contentRect = expandForCrop ? canvasRect.union(imageRect) : canvasRect
+        return cropBleedLayout(contentRect: contentRect)
+    }
+
+    public static func cropBleedLayout(contentRect: CGRect) -> CropBleedLayout {
+        let origin = contentRect.origin
+        return CropBleedLayout(
+            contentRect: contentRect,
+            contentOrigin: origin,
+            // contentOrigin 為負時向左／上偏移，讓 scene 原點停在版面 (0,0)
+            paintAlignOffset: CGSize(width: origin.x, height: origin.y)
+        )
+    }
+
+    /// 進入裁切時預留 padding；之後只擴大、不縮小，拖曳時繪製外框穩定。
+    public static func stabilizedCropBleedBounds(
+        canvasSize: CGSize,
+        imageRect: CGRect,
+        previous: CGRect?,
+        padFactor: CGFloat = 0.75
+    ) -> CGRect {
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
+        let needed = canvasRect.union(imageRect)
+        if let previous {
+            return previous.union(needed)
+        }
+        let pad = max(canvasSize.width, canvasSize.height) * padFactor
+        return needed.insetBy(dx: -pad, dy: -pad)
+    }
+
+    private var isOptionCropping: Bool {
         if case .adjust(_, .photoCrop) = currentLevel {
             return true
         }
         return false
+    }
+
+    private var isCropping: Bool {
+        isQuickCropping || isOptionCropping
+    }
+
+    private var isStageZoomed: Bool {
+        stageZoomScale > 1.05 || stageZoomScale < 0.95
     }
 
     // MARK: - 視覺樣式規範（細灰黑內部畫框線，無陰影模糊）
@@ -112,13 +176,15 @@ public struct CanvasStageView: View {
         currentLevel: EditorBottomLevel,
         isBottomPanelCollapsed: Binding<Bool>,
         reservedBottom: CGFloat = 0,
-        referenceLocked: Bool = false
+        referenceLocked: Bool = false,
+        onConfirmCropOption: (() -> Void)? = nil
     ) {
         self.session = session
         self.currentLevel = currentLevel
         self._isBottomPanelCollapsed = isBottomPanelCollapsed
         self.reservedBottom = reservedBottom
         self.referenceLocked = referenceLocked
+        self.onConfirmCropOption = onConfirmCropOption
     }
 
     // MARK: - 相容建構子 (供 UIWorkflowTests 使用)
@@ -166,45 +232,60 @@ public struct CanvasStageView: View {
                     referenceFit: referenceFit
                 )
                 let paintFit = placement.paintFit
-                let paintW = canvasW * paintFit
-                let paintH = canvasH * paintFit
                 let centeredScale = placement.scale
                 let visualFit = paintFit * centeredScale
 
+                // 版面錨在畫布；出血用凍結／只擴大的 bounds 畫出黑底，拖曳不重算外框。
+                let canvasPaintW = canvasW * paintFit
+                let canvasPaintH = canvasH * paintFit
+                let bleedContent: CGRect = {
+                    guard isCropping else {
+                        return CGRect(x: 0, y: 0, width: canvasW, height: canvasH)
+                    }
+                    return cropBleedBounds
+                        ?? Self.stabilizedCropBleedBounds(
+                            canvasSize: canvasSize,
+                            imageRect: scene.imageRect,
+                            previous: nil
+                        )
+                }()
+                let bleed = Self.cropBleedLayout(contentRect: bleedContent)
+                let paintW = bleed.contentRect.width * paintFit
+                let paintH = bleed.contentRect.height * paintFit
+                let paintAlign = CGSize(
+                    width: bleed.paintAlignOffset.width * paintFit,
+                    height: bleed.paintAlignOffset.height * paintFit
+                )
+
+                let cropW = CGFloat(scene.display.width) * paintFit
+                let cropH = CGFloat(scene.display.height) * paintFit
+                let cropX = CGFloat(scene.display.x) * paintFit
+                let cropY = CGFloat(scene.display.y) * paintFit
+
                 ZStack {
-                    // 背景點擊與手勢區域：支援雙指縮放整體畫框檢視、單擊收合底部、雙擊重設畫布縮放
+                    // 背景點擊與手勢區域：雙指縮放／拖移預覽、單擊收合底部、雙擊重設縮放
                     Color.clear
                         .contentShape(Rectangle())
                         .gesture(stageZoomGesture)
                         .onTapGesture(count: 2) {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                stageZoomScale = 1.0
-                                stageZoomOffset = .zero
-                                stageBaseScale = 1.0
-                                stageBaseOffset = .zero
-                            }
+                            resetStageZoom()
                         }
                         .onTapGesture(count: 1) {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                isBottomPanelCollapsed.toggle()
+                            if isQuickCropping {
+                                cancelQuickCrop()
+                            } else {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                    isBottomPanelCollapsed.toggle()
+                                }
                             }
                         }
 
                     // 以完整尺寸繪製，再用中心縮放進出，避免寬高動畫從左上角展開。
-                    ZStack(alignment: .center) {
-                        if isCropping, let photo {
-                            let imgW = scene.imageRect.width * paintFit
-                            let imgH = scene.imageRect.height * paintFit
-                            let imgX = scene.imageRect.origin.x * paintFit
-                            let imgY = scene.imageRect.origin.y * paintFit
-
-                            Image(decorative: photo, scale: 1.0)
-                                .resizable()
-                                .frame(width: imgW, height: imgH)
-                                .opacity(0.35)
-                                .position(x: imgX + imgW / 2.0, y: imgY + imgH / 2.0)
-                                .allowsHitTesting(false)
-                        }
+                    // 裁切出血與窗內主體同一張 Canvas／同一張圖，避免拖動時邊框區與窗內不同步。
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .frame(width: canvasPaintW, height: canvasPaintH)
+                            .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
 
                         Canvas { ctx, size in
                             ctx.withCGContext { cgContext in
@@ -214,20 +295,16 @@ public struct CanvasStageView: View {
                                     into: cgContext,
                                     scale: paintFit,
                                     drawGuides: true,
-                                    dimmedOverflow: false
+                                    dimmedOverflow: isCropping,
+                                    contentOrigin: bleed.contentOrigin
                                 )
                             }
                         }
                         .frame(width: paintW, height: paintH)
-                        .clipShape(Rectangle())
-                        .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+                        .offset(x: paintAlign.width, y: paintAlign.height)
+                        .allowsHitTesting(false)
 
                         if isCropping {
-                            let cropW = CGFloat(scene.display.width) * paintFit
-                            let cropH = CGFloat(scene.display.height) * paintFit
-                            let cropX = CGFloat(scene.display.x) * paintFit
-                            let cropY = CGFloat(scene.display.y) * paintFit
-
                             RoundedRectangle(cornerRadius: 0)
                                 .strokeBorder(
                                     Color.white.opacity(0.85),
@@ -237,44 +314,91 @@ public struct CanvasStageView: View {
                                 .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
                                 .allowsHitTesting(false)
                         }
+
+                        // 長按照片區域進入裁切；裁切中改由雙擊套用。
+                        Color.clear
+                            .frame(width: max(1, cropW), height: max(1, cropH))
+                            .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
+                            .contentShape(Rectangle())
+                            .onLongPressGesture(minimumDuration: 0.45) {
+                                beginQuickCrop()
+                            }
+                            .onTapGesture(count: 2) {
+                                confirmCropGesture()
+                            }
                     }
-                    .frame(width: paintW, height: paintH)
-                    .compositingGroup()
+                    // 版面尺寸鎖在畫布；出血可畫出邊界，且不加 compositingGroup 以免裁掉黑底溢出。
+                    .frame(width: canvasPaintW, height: canvasPaintH, alignment: .topLeading)
+                    .transaction { $0.animation = nil }
                     .scaleEffect(centeredScale, anchor: .center)
                     .offset(
                         x: placement.center.x - geo.size.width / 2,
                         y: placement.center.y - geo.size.height / 2
                     )
-                    .onTapGesture(count: 2) {
-                        if isCropping, let id = session.selectedPhotoID {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                session.editCrop(for: id) { $0 = .identity }
-                            }
-                        } else {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                stageZoomScale = 1.0
-                                stageZoomOffset = .zero
-                                stageBaseScale = 1.0
-                                stageBaseOffset = .zero
-                            }
+                    .onTapGesture(count: 1) {
+                        if isQuickCropping {
+                            cancelQuickCrop()
                         }
                     }
+                    .simultaneousGesture(stageZoomGesture)
                     .simultaneousGesture(cropDragGesture(scene: scene, scaleFactor: visualFit))
                     .simultaneousGesture(cropPinchGesture(scene: scene))
                     .simultaneousGesture(borderDragGesture(scene: scene))
                     .simultaneousGesture(infoDragGesture(scene: scene))
                     .scaleEffect(stageZoomScale, anchor: .center)
                     .offset(stageZoomOffset)
+
+                    if showGestureTip {
+                        gestureTipBanner
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, max(24, reservedBottom + 12))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .onAppear {
                     captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                    if !hasSeenGestureTip {
+                        showGestureTip = true
+                    }
                 }
                 .onChange(of: reservedBottom) { _, _ in
                     captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
                 }
                 .onChange(of: geo.size) { _, _ in
                     captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
+                .onChange(of: scene.canvasSize.width) { _, _ in
+                    // 橫式（如 3:2）與直式的適配比例不同；沿用舊基準會讓畫布超出螢幕寬、看起來偏右。
+                    referenceFit = 0
+                    captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
+                .onChange(of: scene.canvasSize.height) { _, _ in
+                    referenceFit = 0
+                    captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
+                }
+                .onChange(of: isCropping) { _, cropping in
+                    if cropping {
+                        cropBleedBounds = Self.stabilizedCropBleedBounds(
+                            canvasSize: canvasSize,
+                            imageRect: scene.imageRect,
+                            previous: nil
+                        )
+                    } else {
+                        cropBleedBounds = nil
+                    }
+                }
+                .onChange(of: scene.imageRect) { _, imageRect in
+                    guard isCropping else { return }
+                    let grown = Self.stabilizedCropBleedBounds(
+                        canvasSize: canvasSize,
+                        imageRect: imageRect,
+                        previous: cropBleedBounds
+                    )
+                    if cropBleedBounds != grown {
+                        cropBleedBounds = grown
+                    }
                 }
             } else {
                 Color.clear
@@ -299,48 +423,122 @@ public struct CanvasStageView: View {
         return entry?.cgImage
     }
 
-    // MARK: - 整體畫框縮放手勢 (自畫框外縮小檢視整體)
+    private var gestureTipBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(EditorGestureTips.tipMessage)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                hasSeenGestureTip = true
+                withAnimation(.easeOut(duration: 0.2)) {
+                    showGestureTip = false
+                }
+            } label: {
+                Text("知道了")
+                    .font(.footnote.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+        )
+    }
+
+    private func resetStageZoom() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            stageZoomScale = 1.0
+            stageZoomOffset = .zero
+            stageBaseScale = 1.0
+            stageBaseOffset = .zero
+        }
+    }
+
+    private func beginQuickCrop() {
+        guard !isCropping, let id = session.selectedPhotoID else { return }
+        quickCropCheckpoint = session.crop(for: id)
+            isQuickCropping = true
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    private func confirmCropGesture() {
+        if isQuickCropping {
+            quickCropCheckpoint = nil
+            isQuickCropping = false
+            #if canImport(UIKit)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
+            return
+        }
+        if isOptionCropping {
+            onConfirmCropOption?()
+        } else {
+            resetStageZoom()
+        }
+    }
+
+    private func cancelQuickCrop() {
+        guard isQuickCropping else { return }
+        if let id = session.selectedPhotoID, let checkpoint = quickCropCheckpoint {
+            session.editCrop(for: id) { $0 = checkpoint }
+        }
+        quickCropCheckpoint = nil
+        isQuickCropping = false
+    }
+
+    // MARK: - 整體畫框縮放手勢（空白處與畫布上都可用；裁切中改由裁切手勢接手捏合）
     private var stageZoomGesture: some Gesture {
         SimultaneousGesture(
             MagnificationGesture()
                 .onChanged { val in
+                    guard !isCropping else { return }
                     let newScale = stageBaseScale * val
                     stageZoomScale = max(0.4, min(3.0, newScale))
                 }
                 .onEnded { _ in
+                    guard !isCropping else { return }
                     stageBaseScale = stageZoomScale
                 },
             DragGesture()
                 .onChanged { val in
-                    guard stageZoomScale > 1.05 || stageZoomScale < 0.95 else { return }
+                    guard isStageZoomed, !isCropping else { return }
                     stageZoomOffset = CGSize(
                         width: stageBaseOffset.width + val.translation.width,
                         height: stageBaseOffset.height + val.translation.height
                     )
                 }
                 .onEnded { _ in
+                    guard isStageZoomed, !isCropping else { return }
                     stageBaseOffset = stageZoomOffset
                 }
         )
     }
 
-    // MARK: - 手勢配置 (E21: 手勢只在對應的調整層 D 生效)
+    // MARK: - 手勢配置
     private func cropDragGesture(scene: FrameScene, scaleFactor: CGFloat) -> some Gesture {
         DragGesture()
             .onChanged { val in
-                guard case .adjust(_, .photoCrop) = currentLevel else { return }
+                guard isCropping else { return }
                 guard let id = session.selectedPhotoID else { return }
                 if dragStartCrop == nil {
                     dragStartCrop = session.crop(for: id)
                 }
                 guard let base = dragStartCrop else { return }
                 let current = session.crop(for: id)
-                
+
                 let panInPixels = CGPoint(
                     x: val.translation.width / scaleFactor,
                     y: val.translation.height / scaleFactor
                 )
-                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: scene.display.width, height: scene.display.height)
+                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) }
+                    ?? CGSize(width: scene.display.width, height: scene.display.height)
                 let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: current.scale, offsetX: base.offsetX, offsetY: base.offsetY),
@@ -349,9 +547,13 @@ public struct CanvasStageView: View {
                     panTranslation: panInPixels,
                     pinchFactor: 1.0
                 )
-                session.editCrop(for: id) {
-                    $0.offsetX = updated.offsetX
-                    $0.offsetY = updated.offsetY
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    session.editCrop(for: id) {
+                        $0.offsetX = updated.offsetX
+                        $0.offsetY = updated.offsetY
+                    }
                 }
             }
             .onEnded { _ in
@@ -362,15 +564,16 @@ public struct CanvasStageView: View {
     private func cropPinchGesture(scene: FrameScene) -> some Gesture {
         MagnificationGesture()
             .onChanged { val in
-                guard case .adjust(_, .photoCrop) = currentLevel else { return }
+                guard isCropping else { return }
                 guard let id = session.selectedPhotoID else { return }
                 if pinchStartCrop == nil {
                     pinchStartCrop = session.crop(for: id)
                 }
                 guard let base = pinchStartCrop else { return }
                 let current = session.crop(for: id)
-                
-                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: scene.display.width, height: scene.display.height)
+
+                let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) }
+                    ?? CGSize(width: scene.display.width, height: scene.display.height)
                 let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: base.scale, offsetX: current.offsetX, offsetY: current.offsetY),
@@ -379,10 +582,14 @@ public struct CanvasStageView: View {
                     panTranslation: .zero,
                     pinchFactor: val
                 )
-                session.editCrop(for: id) {
-                    $0.scale = updated.scale
-                    $0.offsetX = updated.offsetX
-                    $0.offsetY = updated.offsetY
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    session.editCrop(for: id) {
+                        $0.scale = updated.scale
+                        $0.offsetX = updated.offsetX
+                        $0.offsetY = updated.offsetY
+                    }
                 }
             }
             .onEnded { _ in
@@ -393,6 +600,8 @@ public struct CanvasStageView: View {
     private func borderDragGesture(scene: FrameScene) -> some Gesture {
         DragGesture()
             .onChanged { val in
+                guard !isCropping, !isStageZoomed else { return }
+                guard !session.displayedDocument.layers.isPolaroidCanvas else { return }
                 guard case .adjust(let target, let opt) = currentLevel,
                       opt == .borderWidth || opt == .borderPerSideOrEqual else { return }
                 guard let ringID = currentBorderRingID(target: target) else { return }
@@ -410,6 +619,7 @@ public struct CanvasStageView: View {
     private func infoDragGesture(scene: FrameScene) -> some Gesture {
         DragGesture()
             .onChanged { val in
+                guard !isCropping, !isStageZoomed else { return }
                 guard case .adjust(let target, .infoSpacing) = currentLevel else { return }
                 guard let slot = currentInfoSlot(target: target) else { return }
                 session.edit { snapshot in

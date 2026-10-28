@@ -8,6 +8,7 @@ import UIKit
 
 public nonisolated enum FramePainter {
     /// 舞台與輸出共用這一個入口。毛玻璃半徑記在場景上，這裡仍鋪實心底色。
+    /// - Parameter contentOrigin: context 左上角對應的場景座標；裁切出血超出畫布時可平移以容納完整相片。
     public static func paint(
         scene: FrameScene,
         photo: CGImage?,
@@ -15,7 +16,8 @@ public nonisolated enum FramePainter {
         scale: CGFloat = 1,
         drawGuides: Bool = false,
         dimmedOverflow: Bool = false,
-        finishedPhoto: CGImage? = nil
+        finishedPhoto: CGImage? = nil,
+        contentOrigin: CGPoint = .zero
     ) {
         context.saveGState()
         context.setAllowsAntialiasing(false)
@@ -30,43 +32,14 @@ public nonisolated enum FramePainter {
         } else {
             context.scaleBy(x: scale, y: scale)
         }
+        if contentOrigin != .zero {
+            context.translateBy(x: -contentOrigin.x, y: -contentOrigin.y)
+        }
 
         context.setFillColor(fill(scene.backgroundColor, alpha: 1))
         context.fill(scene.canvasSize.cgRect)
 
-        if let finishedPhoto {
-            context.saveGState()
-            context.interpolationQuality = .none
-            context.clip(to: scene.display.cgRect)
-            drawPhoto(finishedPhoto, in: scene.display.cgRect, into: context)
-            context.restoreGState()
-        } else if let photo {
-            if dimmedOverflow {
-                // 1. 照片調整時：超出的部分呈現半透明 (0.35 透明度)
-                context.saveGState()
-                context.setAlpha(0.35)
-                drawPhoto(photo, in: scene.imageRect, into: context)
-                context.restoreGState()
-            }
-
-            // 2. 內部畫框裁切範圍內之相片主體 (100% 透明度)
-            context.saveGState()
-            context.clip(to: scene.display.cgRect)
-            drawPhoto(photo, in: scene.imageRect, into: context)
-            context.restoreGState()
-
-            if dimmedOverflow {
-                // 3. 裁切指示線：內部畫框細灰黑虛線
-                context.saveGState()
-                context.setStrokeColor(CGColor(srgbRed: 0.35, green: 0.35, blue: 0.35, alpha: 0.85))
-                context.setLineWidth(1.0)
-                let dash: [CGFloat] = [4.0, 3.0]
-                context.setLineDash(phase: 0, lengths: dash)
-                context.stroke(scene.display.cgRect)
-                context.restoreGState()
-            }
-        }
-
+        // 圖層由下而上：邊框 → 相片 → 資訊
         for side in Band.allCases {
             let ordered = scene.ringFrames.enumerated().sorted { lhs, rhs in
                 let left = margin(lhs.element, side)
@@ -80,6 +53,27 @@ public nonisolated enum FramePainter {
                 context.setFillColor(fill(ring.color, alpha: ring.opacity))
                 context.fill(band)
             }
+        }
+
+        if let finishedPhoto {
+            context.saveGState()
+            context.interpolationQuality = .none
+            context.clip(to: scene.display.cgRect)
+            drawPhoto(finishedPhoto, in: scene.display.cgRect, into: context)
+            context.restoreGState()
+        } else if let photo {
+            let photoTurns = scene.contentQuarterTurns + scene.compositionQuarterTurns
+            if dimmedOverflow {
+                // 同一張圖一次畫完：窗外半透明出血（蓋住邊框），窗內再蓋清晰主體
+                context.saveGState()
+                context.setAlpha(0.35)
+                drawPhoto(photo, in: scene.imageRect, quarterTurns: photoTurns, into: context)
+                context.restoreGState()
+            }
+            context.saveGState()
+            context.clip(to: scene.display.cgRect)
+            drawPhoto(photo, in: scene.imageRect, quarterTurns: photoTurns, into: context)
+            context.restoreGState()
         }
 
         for frame in scene.infoFrames {
@@ -106,6 +100,9 @@ public nonisolated enum FramePainter {
             context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 1, alpha: 1))
             for guide in scene.guideXs where guide > 0 {
                 context.fill(CGRect(x: guide - 1, y: 0, width: 1, height: scene.canvasSize.height))
+            }
+            for guide in scene.guideYs where guide > 0 {
+                context.fill(CGRect(x: 0, y: guide - 1, width: scene.canvasSize.width, height: 1))
             }
         }
         context.restoreGState()
@@ -210,11 +207,28 @@ public nonisolated enum FramePainter {
     }
 
     /// 場景座標是左上原點。CGImage 在這個座標系裡會上下顛倒，畫進矩形前先翻回來。
-    private static func drawPhoto(_ photo: CGImage, in rect: CGRect, into context: CGContext) {
+    private static func drawPhoto(
+        _ photo: CGImage,
+        in rect: CGRect,
+        quarterTurns: Int = 0,
+        into context: CGContext
+    ) {
+        let turns = ((quarterTurns % 4) + 4) % 4
         context.saveGState()
-        context.translateBy(x: rect.origin.x, y: rect.origin.y + rect.height)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(photo, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        if turns == 0 {
+            context.translateBy(x: rect.origin.x, y: rect.origin.y + rect.height)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(photo, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        } else {
+            let drawW = turns % 2 == 1 ? rect.height : rect.width
+            let drawH = turns % 2 == 1 ? rect.width : rect.height
+            context.translateBy(x: rect.midX, y: rect.midY)
+            // 場景 y 向下；負角為順時針
+            context.rotate(by: -CGFloat(turns) * .pi / 2)
+            context.translateBy(x: -drawW / 2, y: drawH / 2)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(photo, in: CGRect(x: 0, y: 0, width: drawW, height: drawH))
+        }
         context.restoreGState()
     }
 }

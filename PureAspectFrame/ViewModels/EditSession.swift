@@ -80,16 +80,34 @@ public final class EditSession {
         }
     }
 
-    /// 順時針旋轉當前選中之照片 90 度 (交換寬高並重設單位裁切)
+    /// 裁切用：只轉相片內容（quarterTurns），顯示窗／圖片比例直橫不變，保留縮放。
     public func rotateSelectedPhoto() {
-        guard let id = selectedPhotoID,
-              let idx = entries.firstIndex(where: { $0.id == id }),
-              let currentCG = entries[idx].cgImage,
-              let rotatedCG = currentCG.rotated90Clockwise() else { return }
-        
-        entries[idx].cgImage = rotatedCG
-        entries[idx].pixelSize = CGSize(width: rotatedCG.width, height: rotatedCG.height)
-        editCrop(for: id) { $0 = .identity }
+        guard let id = selectedPhotoID else { return }
+        let entry = entries.first(where: { $0.id == id })
+        let nativeAspect: Double = {
+            guard let size = entry?.pixelSize, size.height > 0 else { return 1 }
+            return Double(size.width) / Double(size.height)
+        }()
+        let before = crop(for: id)
+        let remapped = before.remappedAfterPhotoRotate90Clockwise()
+        let orientedAspect = remapped.orientedPixelAspect(nativeAspect: nativeAspect)
+        let display = scene(for: id).display
+        let clamped = invertCropTransform(
+            currentCrop: remapped,
+            display: display,
+            pixelAspect: orientedAspect,
+            panTranslation: .zero,
+            pinchFactor: 1.0
+        )
+        editCrop(for: id) { $0 = clamped }
+    }
+
+    /// 基礎控制「旋轉」：整張構圖（邊框＋資訊＋相片）一起轉 90°，相對位置不變。
+    public func rotateComposition90Clockwise() {
+        edit { snapshot in
+            snapshot.document.compositionQuarterTurns =
+                (snapshot.document.compositionQuarterTurns + 1) % 4
+        }
     }
 
     public func scene(for id: PhotoEntry.ID, format: SceneFormat = .sns) -> FrameScene {

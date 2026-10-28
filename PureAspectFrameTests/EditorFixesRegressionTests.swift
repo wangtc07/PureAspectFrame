@@ -132,6 +132,210 @@ struct EditorFixesRegressionTests {
         #expect(abs(pinched.scale - 3.0) < 0.001)
     }
 
+    @Test func cropBleedKeepsCanvasOriginAnchoredWhenImageOverflows() {
+        let canvas = CGSize(width: 1000, height: 1250)
+        let resting = CanvasStageView.cropBleedLayout(
+            canvasSize: canvas,
+            imageRect: CGRect(x: 100, y: 100, width: 800, height: 1000),
+            expandForCrop: true
+        )
+        #expect(resting.contentOrigin == .zero)
+        #expect(resting.paintAlignOffset == .zero)
+
+        let cases: [CGRect] = [
+            CGRect(x: -200, y: 50, width: 1400, height: 1150), // 左溢
+            CGRect(x: -80, y: -120, width: 1300, height: 1500), // 左上溢
+            CGRect(x: 50, y: -90, width: 1200, height: 1400), // 右上溢
+            CGRect(x: -300, y: -200, width: 2000, height: 1800) // 四面溢
+        ]
+        for imageRect in cases {
+            let layout = CanvasStageView.cropBleedLayout(
+                canvasSize: canvas,
+                imageRect: imageRect,
+                expandForCrop: true
+            )
+            let sceneZeroX = layout.paintAlignOffset.width + (0 - layout.contentOrigin.x)
+            let sceneZeroY = layout.paintAlignOffset.height + (0 - layout.contentOrigin.y)
+            #expect(abs(sceneZeroX) < 0.001)
+            #expect(abs(sceneZeroY) < 0.001)
+            #expect(layout.contentRect.contains(CGRect(origin: .zero, size: canvas)))
+        }
+
+        // 舞台實際路徑：凍結／只擴大的 bleed bounds；小幅拖曳不改外框，scene 原點仍錨在版面
+        let entered = CanvasStageView.stabilizedCropBleedBounds(
+            canvasSize: canvas,
+            imageRect: CGRect(x: -40, y: -20, width: 1100, height: 1300),
+            previous: nil
+        )
+        let pannedInsidePad = CanvasStageView.stabilizedCropBleedBounds(
+            canvasSize: canvas,
+            imageRect: CGRect(x: -80, y: 10, width: 1150, height: 1280),
+            previous: entered
+        )
+        #expect(pannedInsidePad == entered)
+
+        let pannedFarther = CanvasStageView.stabilizedCropBleedBounds(
+            canvasSize: canvas,
+            imageRect: CGRect(x: -900, y: -20, width: 2000, height: 1300),
+            previous: entered
+        )
+        #expect(pannedFarther.width >= entered.width)
+        #expect(pannedFarther.minX <= entered.minX)
+
+        let layoutA = CanvasStageView.cropBleedLayout(contentRect: entered)
+        let layoutB = CanvasStageView.cropBleedLayout(contentRect: pannedInsidePad)
+        #expect(layoutA.contentOrigin == layoutB.contentOrigin)
+        #expect(layoutA.paintAlignOffset == layoutB.paintAlignOffset)
+        let sceneZero = layoutA.paintAlignOffset.width - layoutA.contentOrigin.x
+        #expect(abs(sceneZero) < 0.001)
+    }
+
+    @MainActor
+    @Test func cropBleedShowsOutsideCanvasWhileOriginStaysPut() {
+        var doc = FrameDocument()
+        _ = try? doc.layers.addBorder(color: .white, sizing: .equal(Percent(12)))
+        let photoSize = CGSize(width: 800, height: 600)
+        let scene = FrameScene(
+            document: doc,
+            photoPixelSize: photoSize,
+            crop: CropTransform(scale: 2.8, offsetX: -0.45, offsetY: 0),
+            pixels: .sns
+        )
+        let canvas = CGSize(width: scene.canvasSize.width, height: scene.canvasSize.height)
+        let frozen = CanvasStageView.stabilizedCropBleedBounds(
+            canvasSize: canvas,
+            imageRect: scene.imageRect,
+            previous: nil
+        )
+        let afterPan = CanvasStageView.stabilizedCropBleedBounds(
+            canvasSize: canvas,
+            imageRect: scene.imageRect.offsetBy(dx: 40, dy: -30),
+            previous: frozen
+        )
+        #expect(afterPan == frozen)
+
+        let layout = CanvasStageView.cropBleedLayout(contentRect: frozen)
+        let outW = Int(ceil(layout.contentRect.width))
+        let outH = Int(ceil(layout.contentRect.height))
+        var pixels = [UInt8](repeating: 0, count: max(1, outW * outH * 4))
+        let outCtx = CGContext(
+            data: &pixels,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let photoCtx = CGContext(
+            data: nil,
+            width: 32,
+            height: 24,
+            bitsPerComponent: 8,
+            bytesPerRow: 32 * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        photoCtx.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        photoCtx.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        let photo = photoCtx.makeImage()!
+
+        FramePainter.paint(
+            scene: scene,
+            photo: photo,
+            into: outCtx,
+            scale: 1,
+            drawGuides: false,
+            dimmedOverflow: true,
+            contentOrigin: layout.contentOrigin
+        )
+
+        let canvasX = Int((-layout.contentOrigin.x).rounded(.down))
+        // 畫布左側以外（黑底區域）應看得到半透明綠出血
+        let outsideX = max(0, canvasX - 8)
+        let midY = min(outH - 1, Int((-layout.contentOrigin.y).rounded(.down)) + scene.display.y + scene.display.height / 2)
+        let outsideIdx = (midY * outW + outsideX) * 4
+        #expect(outsideX < canvasX || scene.imageRect.minX < 0)
+        if outsideX < canvasX {
+            #expect(pixels[outsideIdx + 1] > 10)
+        }
+        // 畫布原點列仍錨在 content 內的固定偏移
+        #expect(canvasX == Int((-layout.contentOrigin.x).rounded(.down)))
+    }
+
+    @MainActor
+    @Test func zoomedCropOverflowDoesNotMoveDisplayOrCanvasOrigin() {
+        var doc = FrameDocument()
+        _ = try? doc.layers.addBorder(color: .white, sizing: .equal(Percent(15)))
+        let photoSize = CGSize(width: 800, height: 600)
+        let identity = FrameScene(document: doc, photoPixelSize: photoSize, crop: .identity, pixels: .sns)
+        let zoomed = FrameScene(
+            document: doc,
+            photoPixelSize: photoSize,
+            crop: CropTransform(scale: 3.0, offsetX: -0.4, offsetY: 0.2),
+            pixels: .sns
+        )
+
+        #expect(zoomed.canvasSize == identity.canvasSize)
+        #expect(zoomed.display == identity.display)
+        #expect(zoomed.imageRect.minX < 0 || zoomed.imageRect.maxX > CGFloat(zoomed.canvasSize.width))
+
+        let layout = CanvasStageView.cropBleedLayout(
+            canvasSize: CGSize(width: zoomed.canvasSize.width, height: zoomed.canvasSize.height),
+            imageRect: zoomed.imageRect,
+            expandForCrop: true
+        )
+        let sceneZeroX = layout.paintAlignOffset.width - layout.contentOrigin.x
+        let sceneZeroY = layout.paintAlignOffset.height - layout.contentOrigin.y
+        #expect(abs(sceneZeroX) < 0.001)
+        #expect(abs(sceneZeroY) < 0.001)
+
+        // 模擬舞台：擴大 buffer + contentOrigin，畫布左上應仍是邊框／底色錨點
+        let outW = Int(ceil(layout.contentRect.width))
+        let outH = Int(ceil(layout.contentRect.height))
+        var pixels = [UInt8](repeating: 0, count: outW * outH * 4)
+        let outCtx = CGContext(
+            data: &pixels,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let photoCtx = CGContext(
+            data: nil,
+            width: 40,
+            height: 30,
+            bitsPerComponent: 8,
+            bytesPerRow: 40 * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        photoCtx.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        photoCtx.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        let photo = photoCtx.makeImage()!
+
+        FramePainter.paint(
+            scene: zoomed,
+            photo: photo,
+            into: outCtx,
+            scale: 1,
+            drawGuides: false,
+            dimmedOverflow: true,
+            contentOrigin: layout.contentOrigin
+        )
+
+        let canvasX = Int((-layout.contentOrigin.x).rounded(.down))
+        let canvasY = Int((-layout.contentOrigin.y).rounded(.down))
+        let borderSampleX = min(outW - 1, canvasX + max(1, zoomed.display.x / 2))
+        let borderSampleY = min(outH - 1, canvasY + zoomed.display.y + zoomed.display.height / 2)
+        let idx = (borderSampleY * outW + borderSampleX) * 4
+        // 邊框帶應混有綠色出血（相片在邊框上），且取樣點仍落在畫布座標而非被整塊右推
+        #expect(borderSampleX >= canvasX)
+        #expect(pixels[idx + 1] > 20)
+    }
+
     @MainActor
     @Test func testCropOverflowDimmedRendering() {
         var doc = FrameDocument()
@@ -141,40 +345,48 @@ struct EditorFixesRegressionTests {
         // Zoomed-in crop so photo overflows the display box
         let crop = CropTransform(scale: 2.5, offsetX: 0, offsetY: 0)
         let scene = FrameScene(document: doc, photoPixelSize: photoSize, crop: crop, pixels: .sns)
-        
-        let width = 600
-        let height = 400
-        let ctx = CGContext(
+
+        let photoW = 600
+        let photoH = 400
+        let photoCtx = CGContext(
             data: nil,
-            width: width,
-            height: height,
+            width: photoW,
+            height: photoH,
             bitsPerComponent: 8,
-            bytesPerRow: width * 4,
+            bytesPerRow: photoW * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        ctx.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)) // solid green
-        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let photo = ctx.makeImage()!
-        
-        let scale: CGFloat = 0.3
-        let view = Canvas { ctx, size in
-            ctx.withCGContext { cg in
-                FramePainter.paint(
-                    scene: scene,
-                    photo: photo,
-                    into: cg,
-                    scale: scale,
-                    drawGuides: false,
-                    dimmedOverflow: true
-                )
-            }
-        }.frame(width: CGFloat(scene.canvasSize.width) * scale, height: CGFloat(scene.canvasSize.height) * scale)
-        
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 1.0
-        let renderedImage = renderer.cgImage
-        #expect(renderedImage != nil)
+        photoCtx.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)) // solid green
+        photoCtx.fill(CGRect(x: 0, y: 0, width: photoW, height: photoH))
+        let photo = photoCtx.makeImage()!
+
+        let outW = scene.canvasSize.width
+        let outH = scene.canvasSize.height
+        var pixels = [UInt8](repeating: 0, count: outW * outH * 4)
+        let outCtx = CGContext(
+            data: &pixels,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        FramePainter.paint(
+            scene: scene,
+            photo: photo,
+            into: outCtx,
+            scale: 1,
+            drawGuides: false,
+            dimmedOverflow: true
+        )
+
+        // 邊框帶中點（顯示窗左側）應混入綠色出血，而非純黑邊框
+        let sampleX = max(0, scene.display.x / 2)
+        let sampleY = scene.display.y + scene.display.height / 2
+        let idx = (sampleY * outW + sampleX) * 4
+        #expect(pixels[idx + 1] > 20) // green channel from dimmed overflow above border
     }
 
     /// 直式演唱會原圖：上左紅、上右綠、下左藍、下右黃。

@@ -220,7 +220,11 @@ public struct EditorView: View {
                                     currentLevel: currentLevel,
                                     isBottomPanelCollapsed: $isBottomPanelCollapsed,
                                     reservedBottom: bottomChromeHeight + bottomPadding,
-                                    referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0
+                                    referenceLocked: keyboardOverlap > 0 || bottomChromeHeight == 0,
+                                    onConfirmCropOption: {
+                                        session.confirmOption()
+                                        currentLevel = .basic
+                                    }
                                 )
                             }
                         }

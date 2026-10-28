@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public nonisolated struct Percent: Codable, Equatable, Sendable {
@@ -49,6 +50,11 @@ public nonisolated struct EdgeValues<Value: Codable & Equatable & Sendable>: Cod
             }
         }
     }
+
+    /// 全體構圖順時針 90°：上←左、右←上、下←右、左←下。
+    public var rotated90Clockwise: EdgeValues<Value> {
+        EdgeValues(top: left, bottom: right, left: bottom, right: top)
+    }
 }
 
 public nonisolated enum CanvasAspect: Equatable, Hashable, Sendable {
@@ -62,16 +68,104 @@ public nonisolated enum CanvasAspect: Equatable, Hashable, Sendable {
     case polaroidWide
 
     public var displayName: String {
+        displayName(rotated: false)
+    }
+
+    public func displayName(rotated: Bool) -> String {
         switch self {
         case .r1x1: return "1:1"
-        case .r4x5: return "4:5"
-        case .r3x2: return "3:2"
-        case .r9x16: return "9:16"
-        case .r3x4: return "3:4"
+        case .r4x5: return rotated ? "5:4" : "4:5"
+        case .r3x2: return rotated ? "2:3" : "3:2"
+        case .r9x16: return rotated ? "16:9" : "9:16"
+        case .r3x4: return rotated ? "4:3" : "3:4"
         case .polaroidMini: return "Mini"
         case .polaroidSquare: return "Square"
         case .polaroidWide: return "Wide"
         }
+    }
+
+    /// 天然寬高比；`rotated` 時長寬對調。
+    public func widthOverHeight(rotated: Bool = false) -> Double {
+        let base: Double
+        switch self {
+        case .r1x1: base = 1
+        case .r4x5: base = 4.0 / 5.0
+        case .r3x2: base = 3.0 / 2.0
+        case .r9x16: base = 9.0 / 16.0
+        case .r3x4: base = 3.0 / 4.0
+        case .polaroidMini: base = 54.0 / 86.0
+        case .polaroidSquare: base = 72.0 / 86.0
+        case .polaroidWide: base = 108.0 / 86.0
+        }
+        guard rotated, base > 0 else { return base }
+        return 1 / base
+    }
+
+    public var canRotate: Bool {
+        switch self {
+        case .r1x1: return false
+        default: return true
+        }
+    }
+
+    public var isPolaroid: Bool {
+        switch self {
+        case .polaroidMini, .polaroidSquare, .polaroidWide: return true
+        default: return false
+        }
+    }
+
+    /// 實體片幅（mm）與相片窗位置。直式／橫式以片幅短邊為寬的常見擺法為準；旋轉後厚白邊跟著轉到右側。
+    public var polaroidFilmMM: (width: Double, height: Double)? {
+        switch self {
+        case .polaroidMini: return (54, 86)
+        case .polaroidSquare: return (72, 86)
+        case .polaroidWide: return (108, 86)
+        default: return nil
+        }
+    }
+
+    /// 相片窗在片幅上的毫米矩形（原點左上）。
+    public var polaroidImageMM: CGRect? {
+        switch self {
+        case .polaroidMini:
+            // 46×62；左右各 4，上 4，下 20
+            return CGRect(x: 4, y: 4, width: 46, height: 62)
+        case .polaroidSquare:
+            // 62×62；左右各 5，上 5，下 19
+            return CGRect(x: 5, y: 5, width: 62, height: 62)
+        case .polaroidWide:
+            // 99×62；左右各 4.5，上 4，下 20
+            return CGRect(x: 4.5, y: 4, width: 99, height: 62)
+        default:
+            return nil
+        }
+    }
+
+    /// 單位畫布（最長邊 = 1）上的固定相片窗。`rotated` 為順時針 90°。
+    public func polaroidUnitDisplay(rotated: Bool = false) -> CGRect? {
+        guard let film = polaroidFilmMM, let image = polaroidImageMM else { return nil }
+        let filmW = rotated ? film.height : film.width
+        let filmH = rotated ? film.width : film.height
+        let imageMM: CGRect
+        if rotated {
+            // 順時針：(x, y, w, h) → (y, filmW_old - x - w, h, w)，此時舊片幅寬為 film.height
+            imageMM = CGRect(
+                x: image.minY,
+                y: film.width - image.maxX,
+                width: image.height,
+                height: image.width
+            )
+        } else {
+            imageMM = image
+        }
+        let scale = 1 / max(filmW, filmH)
+        return CGRect(
+            x: imageMM.minX * scale,
+            y: imageMM.minY * scale,
+            width: imageMM.width * scale,
+            height: imageMM.height * scale
+        )
     }
 }
 
@@ -129,11 +223,47 @@ public nonisolated struct RatioSizing: Codable, Equatable, Sendable {
     public var aspect: CanvasAspect
     public var minimum: EdgeValues<Percent>
     public var role: RatioRole
+    /// 長寬對調（例如 3:2 → 2:3）。舊資料沒有此欄時視為 false。
+    public var rotated: Bool
 
-    public init(aspect: CanvasAspect, minimum: EdgeValues<Percent>, role: RatioRole) {
+    public init(
+        aspect: CanvasAspect,
+        minimum: EdgeValues<Percent>,
+        role: RatioRole,
+        rotated: Bool = false
+    ) {
         self.aspect = aspect
         self.minimum = minimum
         self.role = role
+        self.rotated = rotated
+    }
+
+    public var widthOverHeight: Double {
+        aspect.widthOverHeight(rotated: rotated)
+    }
+
+    public var polaroidUnitDisplay: CGRect? {
+        aspect.polaroidUnitDisplay(rotated: rotated)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case aspect, minimum, role, rotated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        aspect = try container.decode(CanvasAspect.self, forKey: .aspect)
+        minimum = try container.decode(EdgeValues<Percent>.self, forKey: .minimum)
+        role = try container.decode(RatioRole.self, forKey: .role)
+        rotated = try container.decodeIfPresent(Bool.self, forKey: .rotated) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(aspect, forKey: .aspect)
+        try container.encode(minimum, forKey: .minimum)
+        try container.encode(role, forKey: .role)
+        try container.encode(rotated, forKey: .rotated)
     }
 }
 

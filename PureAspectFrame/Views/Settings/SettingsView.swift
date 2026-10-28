@@ -4,7 +4,9 @@ import SwiftData
 /// 設定頁面（參照 Apple iOS 系統設定風格：Inset Grouped、左側彩色圓角方塊圖示、明確 2 種儲存方式選擇）
 public struct SettingsView: View {
     @AppStorage("default_storage_policy") private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
-    
+    @AppStorage(EditorGestureTips.developerModeKey) private var developerModeEnabled = false
+    @AppStorage(EditorGestureTips.tipSeenKey) private var hasSeenGestureTip = false
+
     @Query(sort: \ManualLens.createdAt, order: .reverse) private var manualLenses: [ManualLens]
     @Query private var allArtworks: [ArtworkRecord]
     @Environment(\.modelContext) private var modelContext
@@ -15,7 +17,8 @@ public struct SettingsView: View {
     @State private var lensFocal: String = "50"
     @State private var lensAperture: String = "1.4"
     @State private var lensBrand: String = ""
-    
+    @State private var didResetGestureTip = false
+
     public init() {}
     
     public var body: some View {
@@ -168,6 +171,44 @@ public struct SettingsView: View {
                     Text("手動老鏡設備庫")
                 } footer: {
                     Text("手動鏡頭可在編輯器底欄長按鏡頭積木隨時切換與標註。")
+                }
+
+                Section {
+                    Toggle(isOn: $developerModeEnabled) {
+                        SettingsRowLabel(
+                            title: "開發模式",
+                            subtitle: "顯示除錯與引導重設選項",
+                            systemImage: "hammer.fill",
+                            iconColor: .gray
+                        )
+                    }
+                    .tint(Color.accentColor)
+
+                    if developerModeEnabled {
+                        Button {
+                            EditorGestureTips.resetPreviewGesturesTip()
+                            hasSeenGestureTip = false
+                            didResetGestureTip = true
+                        } label: {
+                            HStack {
+                                SettingsRowLabel(
+                                    title: "重設預覽手勢說明",
+                                    subtitle: "下次進入編輯器會再顯示初次使用提示",
+                                    systemImage: "arrow.counterclockwise",
+                                    iconColor: .orange
+                                )
+                                Spacer()
+                                if didResetGestureTip {
+                                    Text("已重設")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("進階")
                 }
             }
             .listStyle(.insetGrouped)

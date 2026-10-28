@@ -41,4 +41,14 @@ public enum ActiveOption: Hashable, Equatable {
     // 切割選項
     case splitCount           // 切割張數 (2..10)
     case splitGap             // 間距 (自訂%或平台)
+
+    /// 拍立得固定圖窗時不可改（基本比例、邊寬、留白）。
+    public var isLockedByPolaroidCanvas: Bool {
+        switch self {
+        case .photoRatio, .borderWidth, .borderPerSideOrEqual:
+            return true
+        default:
+            return false
+        }
+    }
 }

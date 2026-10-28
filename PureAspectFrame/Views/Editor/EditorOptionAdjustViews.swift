@@ -164,36 +164,62 @@ public struct EditorOptionAdjustViews: View {
 
     // MARK: - 照片調整
     private var photoRatioView: some View {
-        let current = session.displayedDocument.layers.photo.imageRatio
+        let locked = session.displayedDocument.layers.isPolaroidCanvas
+        let photo = session.displayedDocument.layers.photo
+        let current = photo.imageRatio
+        let rotated = photo.ratioRotated
         return VStack(spacing: 8) {
-            Text("圖片比例")
+            Text(locked ? "拍立得圖窗已固定，圖片比例不可改" : "圖片比例")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ImageRatio.allCases, id: \.self) { ratio in
-                        let selected = (ratio == current)
-                        Button {
-                            session.edit { snapshot in
-                                snapshot.document.layers.photo.imageRatio = ratio
+            HStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ImageRatio.allCases, id: \.self) { ratio in
+                            let selected = (ratio == current)
+                            Button {
+                                guard !locked else { return }
+                                session.edit { snapshot in
+                                    snapshot.document.layers.photo.imageRatio = ratio
+                                    if !ratio.canRotate {
+                                        snapshot.document.layers.photo.ratioRotated = false
+                                    }
+                                }
+                            } label: {
+                                Text(ratio.displayName(rotated: selected && rotated))
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1)
+                                    )
                             }
-                        } label: {
-                            Text(ratioLabel(ratio))
-                                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1)
-                                )
+                            .buttonStyle(.plain)
+                            .disabled(locked)
+                            .opacity(locked ? 0.45 : 1)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 8)
                 }
-                .padding(.horizontal, 8)
+                Button {
+                    guard !locked, current.canRotate else { return }
+                    session.edit { snapshot in
+                        snapshot.document.layers.photo.ratioRotated.toggle()
+                    }
+                } label: {
+                    Image(systemName: "rotate.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(locked || !current.canRotate)
+                .opacity(locked || !current.canRotate ? 0.35 : 1)
+                .accessibilityLabel("旋轉圖片比例直橫")
             }
         }
     }
@@ -207,10 +233,11 @@ public struct EditorOptionAdjustViews: View {
             Button {
                 session.rotateSelectedPhoto()
             } label: {
-                Label("旋轉 90°", systemImage: "rotate.right")
+                Label("旋轉相片", systemImage: "rotate.right")
                     .font(.footnote)
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("旋轉內部相片")
 
             Button("重設") {
                 if let photoID = session.selectedPhotoID {
@@ -221,17 +248,6 @@ public struct EditorOptionAdjustViews: View {
             }
             .font(.footnote)
             .buttonStyle(.bordered)
-        }
-    }
-
-    private func ratioLabel(_ ratio: ImageRatio) -> String {
-        switch ratio {
-        case .original: return "原圖"
-        case .r1x1: return "1:1"
-        case .r4x5: return "4:5"
-        case .r3x2: return "3:2"
-        case .r16x9: return "16:9"
-        case .r9x16: return "9:16"
         }
     }
 
@@ -281,16 +297,25 @@ public struct EditorOptionAdjustViews: View {
         guard let id = currentBorderID, let ring = session.displayedDocument.layers.border(id) else {
             return AnyView(EmptyView())
         }
+        let polaroidLocked = session.displayedDocument.layers.isPolaroidCanvas
+        let ratioLocked = ring.sizing.isRatio
+        let locked = polaroidLocked || ratioLocked
         let isEqual: Bool
         if case .equal = ring.sizing { isEqual = true } else { isEqual = false }
+        let lockMessage: String = {
+            if polaroidLocked { return "拍立得圖窗已固定，留白不可改" }
+            if ratioLocked { return "邊框比例請到「寬度」逐邊調整" }
+            return "留白模式"
+        }()
         return AnyView(
             VStack(spacing: 8) {
-                Text("留白模式")
+                Text(lockMessage)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Picker("留白模式", selection: Binding(
                     get: { isEqual ? 0 : 1 },
                     set: { val in
+                        guard !locked else { return }
                         session.edit { snapshot in
                             if val == 0 {
                                 let perSide = ring.sizing.convertedToPerSide()
@@ -306,6 +331,8 @@ public struct EditorOptionAdjustViews: View {
                     Text("逐邊調整").tag(1)
                 }
                 .pickerStyle(.segmented)
+                .disabled(locked)
+                .opacity(locked ? 0.45 : 1)
             }
         )
     }
@@ -317,31 +344,61 @@ public struct EditorOptionAdjustViews: View {
         }
         let isFollowing = (ratioSizing.role != .drives && ratioSizing.role != .detached)
         return AnyView(
-            VStack(spacing: 8) {
-                Text(isFollowing ? "已連結至驅動圈 (鎖定比例)" : "畫布比例")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach([CanvasAspect.r1x1, .r4x5, .r3x2, .r9x16, .r3x4, .polaroidMini, .polaroidSquare, .polaroidWide], id: \.self) { aspect in
-                            let selected = (aspect == ratioSizing.aspect)
-                            Button {
-                                guard !isFollowing else { return }
-                                session.edit { snapshot in
-                                    try? snapshot.document.layers.setRatioAspect(aspect, on: id)
+            VStack(alignment: .leading, spacing: 8) {
+                if isFollowing {
+                    Text("已連結至驅動圈 (鎖定比例)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(
+                                [CanvasAspect.r1x1, .r4x5, .r3x2, .r9x16, .r3x4, .polaroidMini, .polaroidSquare, .polaroidWide],
+                                id: \.self
+                            ) { aspect in
+                                let selected = (aspect == ratioSizing.aspect)
+                                Button {
+                                    guard !isFollowing else { return }
+                                    session.edit { snapshot in
+                                        try? snapshot.document.layers.setRatioAspect(aspect, on: id)
+                                    }
+                                } label: {
+                                    Text(aspect.displayName(rotated: selected && ratioSizing.rotated))
+                                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                selected ? Color.accentColor : Color.clear,
+                                                lineWidth: 1
+                                            )
+                                        )
                                 }
-                            } label: {
-                                Text(aspect.displayName)
-                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1))
+                                .buttonStyle(.plain)
+                                .disabled(isFollowing)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isFollowing)
                         }
                     }
+                    Button {
+                        guard !isFollowing else { return }
+                        session.edit { snapshot in
+                            try? snapshot.document.layers.toggleCanvasOrientation(on: id)
+                        }
+                    } label: {
+                        Image(systemName: "rotate.right")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 34, height: 34)
+                            .background(Color.primary.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isFollowing || !ratioSizing.aspect.canRotate)
+                    .opacity(isFollowing || !ratioSizing.aspect.canRotate ? 0.35 : 1)
+                    .accessibilityLabel("旋轉畫布比例")
                 }
             }
         )
@@ -351,63 +408,74 @@ public struct EditorOptionAdjustViews: View {
         guard let id = currentBorderID, let ring = session.displayedDocument.layers.border(id) else {
             return AnyView(EmptyView())
         }
-        let perSide = ring.sizing.convertedToPerSide()
-        if case .perSide = ring.sizing {
-            return AnyView(perSideWidthControls(perSide: perSide, id: id))
+        if session.displayedDocument.layers.isPolaroidCanvas {
+            return AnyView(
+                Text("拍立得圖窗已固定，邊框寬度不可改")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            )
         }
-        return AnyView(
-            VStack(spacing: 6) {
-                HStack {
-                    Text("邊框寬度")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    TextField("寬度", text: $borderWidthText)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .font(.footnote.monospacedDigit())
-                        .frame(width: 56)
-                        .focused($isBorderWidthFocused)
-                        .onSubmit(commitBorderWidthText)
-                        .toolbar {
-                            ToolbarItemGroup(placement: .keyboard) {
-                                if isBorderWidthFocused {
-                                    Spacer()
-                                    Button(action: commitBorderWidthText) {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 15, weight: .bold))
-                                    }
-                                    .accessibilityLabel("完成輸入")
+        let perSide = ring.sizing.convertedToPerSide()
+        // 逐邊與邊框比例都用四邊滑桿；僅「四邊等距」(.equal) 用單滑桿。
+        if case .equal = ring.sizing {
+            return AnyView(equalWidthControls(perSide: perSide, id: id))
+        }
+        return AnyView(perSideWidthControls(perSide: perSide, id: id))
+    }
+
+    private func equalWidthControls(perSide: EdgeValues<Percent>, id: BorderRing.ID) -> some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("邊框寬度")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TextField("寬度", text: $borderWidthText)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.footnote.monospacedDigit())
+                    .frame(width: 56)
+                    .focused($isBorderWidthFocused)
+                    .onSubmit(commitBorderWidthText)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            if isBorderWidthFocused {
+                                Spacer()
+                                Button(action: commitBorderWidthText) {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 15, weight: .bold))
                                 }
+                                .accessibilityLabel("完成輸入")
                             }
                         }
-                    Text("%")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { perSide.top.value },
-                        set: { newVal in
-                            applyBorderWidth(BorderWidthStep.snapped(newVal), id: id)
-                        }
-                    ),
-                    in: BorderWidthStep.range,
-                    step: BorderWidthStep.step
-                )
-                .onAppear {
-                    guard !isBorderWidthFocused else { return }
-                    borderWidthText = BorderWidthStep.label(perSide.top.value)
-                }
-                .onChange(of: perSide.top.value) { _, newValue in
-                    guard !isBorderWidthFocused else { return }
-                    borderWidthText = BorderWidthStep.label(newValue)
-                }
-                .onChange(of: isBorderWidthFocused) { _, focused in
-                    if !focused { commitBorderWidthText() }
-                }
+                    }
+                Text("%")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-        )
+            Slider(
+                value: Binding(
+                    get: { perSide.top.value },
+                    set: { newVal in
+                        applyBorderWidth(BorderWidthStep.snapped(newVal), id: id)
+                    }
+                ),
+                in: BorderWidthStep.range,
+                step: BorderWidthStep.step
+            )
+            .onAppear {
+                guard !isBorderWidthFocused else { return }
+                borderWidthText = BorderWidthStep.label(perSide.top.value)
+            }
+            .onChange(of: perSide.top.value) { _, newValue in
+                guard !isBorderWidthFocused else { return }
+                borderWidthText = BorderWidthStep.label(newValue)
+            }
+            .onChange(of: isBorderWidthFocused) { _, focused in
+                if !focused { commitBorderWidthText() }
+            }
+        }
     }
 
     private func perSideWidthControls(perSide: EdgeValues<Percent>, id: BorderRing.ID) -> some View {
@@ -510,7 +578,10 @@ public struct EditorOptionAdjustViews: View {
                 }
                 try? snapshot.document.layers.setSizing(.perSide(edges), on: id)
             case .ratio(var ratio):
-                ratio.minimum = EdgeValues(top: percent, bottom: percent, left: percent, right: percent)
+                let written = targets ?? Set(PaddingEdge.allCases)
+                for edge in written {
+                    ratio.minimum[edge] = percent
+                }
                 try? snapshot.document.layers.setSizing(.ratio(ratio), on: id)
             }
         }

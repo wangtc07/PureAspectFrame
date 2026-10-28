@@ -40,6 +40,20 @@ public nonisolated enum InfoSlot: String, Codable, CaseIterable, Hashable, Senda
         case (.frame, .right): return .frameRight
         }
     }
+
+    /// 全體構圖順時針 90° 時，資訊欄位置跟著轉。
+    public var rotated90Clockwise: InfoSlot {
+        switch self {
+        case .photoTop: return .photoRight
+        case .photoRight: return .photoBottom
+        case .photoBottom: return .photoLeft
+        case .photoLeft: return .photoTop
+        case .frameTop: return .frameRight
+        case .frameRight: return .frameBottom
+        case .frameBottom: return .frameLeft
+        case .frameLeft: return .frameTop
+        }
+    }
 }
 
 public nonisolated enum InfoPlacementAnchor: String, Equatable, Hashable, Sendable {

@@ -152,6 +152,103 @@ struct EditSessionUndoTests {
         #expect(session.entries[1].exif == nil)
     }
 
+    @Test func rotateSelectedPhotoKeepsCropScaleAndDisplayWindow() throws {
+        let photo = solidPhoto(width: 60, height: 40)
+        let entry = PhotoEntry(
+            pixelSize: CGSize(width: photo.width, height: photo.height),
+            cgImage: photo
+        )
+        let session = EditSession(entries: [entry])
+        session.enter(.photo)
+        session.edit { snapshot in
+            snapshot.document.layers.photo.imageRatio = .r4x5
+            snapshot.document.layers.photo.ratioRotated = false
+        }
+        session.editCrop(for: entry.id) { crop in
+            crop = CropTransform(scale: 2.5, offsetX: 0.12, offsetY: -0.08)
+        }
+        let displayBefore = session.scene(for: entry.id).display
+
+        session.rotateSelectedPhoto()
+
+        let crop = session.crop(for: entry.id)
+        let displayAfter = session.scene(for: entry.id).display
+        #expect(abs(crop.scale - 2.5) < 0.001)
+        #expect(crop.quarterTurns == 1)
+        #expect(session.entries[0].pixelSize == CGSize(width: 60, height: 40))
+        #expect(session.displayedDocument.layers.photo.imageRatio == .r4x5)
+        #expect(session.displayedDocument.layers.photo.ratioRotated == false)
+        #expect(displayAfter == displayBefore)
+        #expect(session.scene(for: entry.id).contentQuarterTurns == 1)
+
+        let remapped = CropTransform(scale: 2.5, offsetX: 0.12, offsetY: -0.08)
+            .remappedAfterPhotoRotate90Clockwise()
+        #expect(abs(remapped.offsetX - 0.08) < 0.001)
+        #expect(abs(remapped.offsetY - 0.12) < 0.001)
+        #expect(remapped.quarterTurns == 1)
+    }
+
+    @Test func rotateCompositionKeepsPhotoRelativeToBorder() throws {
+        var stack = LayerStack()
+        _ = try stack.addBorder(
+            color: .white,
+            sizing: .ratio(RatioSizing(
+                aspect: .r3x2,
+                minimum: EdgeValues(top: Percent(5), bottom: Percent(5), left: Percent(8), right: Percent(2)),
+                role: .drives,
+                rotated: false
+            ))
+        )
+        let session = EditSession(
+            entries: [PhotoEntry(pixelSize: landscape)],
+            document: FrameDocument(layers: stack)
+        )
+        session.enter(.photo)
+        session.edit { snapshot in
+            snapshot.document.layers.photo.imageRatio = .r4x5
+            snapshot.document.layers.photo.ratioRotated = false
+        }
+        let before = session.displayedScene
+        let insetLeft = before.display.x - before.canvasSize.x
+        let insetTop = before.display.y - before.canvasSize.y
+        let insetRight = before.canvasSize.maxX - before.display.maxX
+        let insetBottom = before.canvasSize.maxY - before.display.maxY
+
+        session.rotateComposition90Clockwise()
+
+        let after = session.displayedScene
+        #expect(session.displayedDocument.compositionQuarterTurns == 1)
+        #expect(session.displayedDocument.layers.photo.ratioRotated == false)
+        #expect(session.crop(for: session.entries[0].id).quarterTurns == 0)
+        #expect(after.canvasSize.width == before.canvasSize.height)
+        #expect(after.canvasSize.height == before.canvasSize.width)
+        // 順時針後：新上邊距＝舊左邊距，新右邊距＝舊上邊距…
+        #expect(after.display.y - after.canvasSize.y == insetLeft)
+        #expect(after.canvasSize.maxX - after.display.maxX == insetTop)
+        #expect(after.canvasSize.maxY - after.display.maxY == insetRight)
+        #expect(after.display.x - after.canvasSize.x == insetBottom)
+    }
+
+    @Test func photoRatioRotateTogglesOrientationOnly() throws {
+        let session = EditSession(entries: [PhotoEntry(pixelSize: landscape)])
+        session.enter(.photo)
+        session.edit { snapshot in
+            snapshot.document.layers.photo.imageRatio = .r3x2
+            snapshot.document.layers.photo.ratioRotated = false
+        }
+        #expect(session.displayedDocument.layers.photo.imageRatio.widthOverHeight(photoAspect: 1.5) == 1.5)
+        session.edit { snapshot in
+            snapshot.document.layers.photo.ratioRotated.toggle()
+        }
+        #expect(session.displayedDocument.layers.photo.ratioRotated)
+        let aspect = session.displayedDocument.layers.photo.imageRatio.widthOverHeight(
+            photoAspect: 1.5,
+            rotated: true
+        )
+        #expect(abs(aspect - 2.0 / 3.0) < 1e-9)
+        #expect(session.displayedDocument.layers.photo.imageRatio == .r3x2)
+    }
+
     @Test func w8TwoPhotosShareDocumentAndIndependentCrops() throws {
         var stack = LayerStack()
         _ = try stack.addBorder(color: .white, sizing: .ratio(RatioSizing(
@@ -219,5 +316,20 @@ struct EditSessionUndoTests {
         #expect(KeyboardFollowEpoch.shouldCommit(finished: true, token: 2, current: 2))
         #expect(!KeyboardFollowEpoch.shouldCommit(finished: false, token: 1, current: 2))
         #expect(!KeyboardFollowEpoch.shouldCommit(finished: true, token: 1, current: 2))
+    }
+
+    private func solidPhoto(width: Int, height: Int) -> CGImage {
+        let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()!
     }
 }

@@ -14,6 +14,20 @@ struct OutputSettingsTests {
         #expect(BorderWidthStep.label(5.5) == "5.5")
     }
 
+    @Test func ratioMinimumCanUpdateASingleEdge() {
+        var minimum = EdgeValues(
+            top: Percent(5),
+            bottom: Percent(5),
+            left: Percent(5),
+            right: Percent(5)
+        )
+        minimum[.bottom] = Percent(12)
+        #expect(minimum.top.value == 5)
+        #expect(minimum.bottom.value == 12)
+        #expect(minimum.left.value == 5)
+        #expect(minimum.right.value == 5)
+    }
+
     @Test func perSideLinksJoinOnLongPressThenTapAndSplitOnDoubleTap() {
         var links = BorderEdgeLinks()
         let t0 = Date(timeIntervalSince1970: 1_000)
