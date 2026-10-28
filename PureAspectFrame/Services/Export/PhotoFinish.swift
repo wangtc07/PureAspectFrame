@@ -232,9 +232,9 @@ nonisolated enum PhotoFinish {
     }
 
     /// 參考 VSCO Film X 乳劑顆粒結構：
-    /// 1. 雙頻段梯度雜訊（Organic Gradient Noise）加上局部乳劑團塊包絡（Clumping Envelope），解決造點過度均勻的數位感
-    /// 2. 微小座標擾動（Domain Warping）在邊緣處產生有機顆粒破碎，同時保持最大位移受控不扭歪照片
-    /// 3. 暗部/中間調/高光平滑三區段響應曲線與 S-Curve 軟截斷疊加
+    /// 1. 雙層 36.87° 旋轉各向同性高斯晶格雜訊（Isotropic Rotated Gaussian Kernel Noise），徹底消除 Perlin 軸向垂直/水平條紋痕跡與低頻斑塊
+    /// 2. 感知均衡的暗部/中間調響應曲線：柔和提升深暗部 toe roll-off 並讓中間調灰牆自然過渡，避免暗部出現突兀刺眼的亮白噪點
+    /// 3. 微小座標擾動（Domain Warping）在邊緣處產生自然顆粒感，同時保持最大位移受控不扭歪照片
     private static func addFilmGrain(_ image: CGImage, settings: FilmGrainSettings) -> CGImage? {
         guard let source = bytes(of: image) else { return image }
         let width = image.width
@@ -245,58 +245,57 @@ nonisolated enum PhotoFinish {
         let strength = Float(min(1, max(0, settings.strength / 100)))
         let shadow = Float(min(1, max(0, settings.shadow / 100)))
         let highlight = Float(min(1, max(0, settings.highlight / 100)))
-        let midtone = shadow * 0.62 + highlight * 0.38
+        let midtone = shadow * 0.78 + highlight * 0.22
 
-        // 顆粒基礎尺寸與高低頻比例（模擬底片鹵化銀成團結構，而非單一像素白雜訊）
-        let baseScale = 1.35 + amount * 1.15
-        let fineScale = max(0.85, baseScale * 0.48)
-        let clumpScale = baseScale * 2.65
-        let jitter = (0.12 + amount * 0.32) * strength
+        // 顆粒基礎尺寸：使用雙層旋轉各向同性核，在平坦區域呈現如 VSCO 般均勻細膩且無方向性條紋的底片粒子
+        let baseScale = 1.15 + amount * 0.75
+        let fineScale = max(0.82, baseScale * 0.58)
+        let jitter = (0.08 + amount * 0.22) * strength
         let seed = UInt32(truncatingIfNeeded: width &* 19 &+ height &* 7 &+ 11)
-        let chroma: Float = 0.08
+        let chroma: Float = 0.04
 
         for y in 0..<height {
             let fy = Float(y)
             for x in 0..<width {
                 let fx = Float(x)
 
-                // 1. 局部團塊包絡（Clumping Envelope）：讓底片顆粒在不同微小區域有疏密與強弱變化，消除均勻磨砂感
-                let clumpNoise = organicNoise(fx / clumpScale + 13.7, fy / clumpScale + 29.3, seed: seed &+ 5)
-                let clumpEnvelope = 0.28 + 1.32 * smoothstep(-0.55, 0.55, clumpNoise)
+                // 1. 旋轉雙頻段各向同性底片顆粒場（36.87° 與 -53.13° 交錯晶格，消除垂直與水平共線痕跡）
+                let rx = (fx * 0.8 - fy * 0.6) / baseScale
+                let ry = (fx * 0.6 + fy * 0.8) / baseScale
+                let fx2 = (fx * 0.6 + fy * 0.8) / fineScale + 37.2
+                let fy2 = (-fx * 0.8 + fy * 0.6) / fineScale + 19.5
 
-                // 2. 多頻段有機底片顆粒場（粗團塊 + 細顆粒 + 微量隨機晶體）
-                let coarseGrain = organicNoise(fx / baseScale, fy / baseScale, seed: seed)
-                let fineGrain = organicNoise(fx / fineScale + 31.4, fy / fineScale + 17.8, seed: seed &+ 13)
-                let microSpeck = hashUnit(x, y, seed &+ 3)
-                let fineMix = 0.28 - amount * 0.10
-                let rawGrain = coarseGrain * (1.0 - fineMix - 0.06) + fineGrain * fineMix + microSpeck * 0.06
-                let grain = softContrastGrain(rawGrain) * clumpEnvelope + clumpNoise * 0.16
+                let primaryGrain = isotropicKernelNoise(rx, ry, seed: seed)
+                let secondaryGrain = isotropicKernelNoise(fx2, fy2, seed: seed &+ 17)
+                let microGrain = gaussianPair(x, y, seed &+ 3).0
+                let rawGrain = primaryGrain * 0.56 + secondaryGrain * 0.32 + microGrain * 0.12
+                let grain = softContrastGrain(rawGrain)
 
-                // 3. UV 微位移採樣：讓高反差邊緣被顆粒自然打散，同時限制位移半徑不產生波浪扭曲
+                // 2. UV 微位移採樣：讓銳利邊緣微微融入顆粒，不產生波浪扭曲
                 let sample = bilinear(
                     source,
                     width: width,
                     height: height,
-                    x: fx + coarseGrain * jitter,
-                    y: fy + fineGrain * jitter
+                    x: fx + primaryGrain * jitter,
+                    y: fy + secondaryGrain * jitter
                 )
 
-                // 4. 感知亮度與三區段（暗部 / 中間調 / 高光）有機響應權重
+                // 3. 感知均衡的暗部 / 中間調 / 高光響應權重（解決深色到中間調噪點對比突兀問題）
                 let luma = sample.0 * 0.299 + sample.1 * 0.587 + sample.2 * 0.114
-                let toe = smoothstep(0.0, 0.045, luma)
-                let shoulder = 1.0 - smoothstep(0.92, 1.0, luma)
-                let shadowMask = pow(max(0, 1.0 - luma), 2.1)
-                let highMask = pow(luma, 2.1)
-                let midMask = max(0, 1.0 - shadowMask - highMask)
+                // 放寬暗部 toe 曲線（0.0 ~ 0.26 平滑漸入），避免深黑與深色交界處爆出刺眼白點
+                let toe = smoothstep(0.01, 0.26, luma)
+                let shoulder = 1.0 - smoothstep(0.88, 1.0, luma)
+                let shadowMask = toe * pow(max(0, 1.0 - luma), 1.45)
+                let highMask = shoulder * pow(luma, 2.0)
+                let midMask = max(0, 1.0 - pow(max(0, 1.0 - luma), 1.8) - highMask) * smoothstep(0.05, 0.22, luma)
 
-                let zonalWeight = (shadowMask * shadow + midMask * midtone + highMask * highlight) * toe * shoulder
-                let gain = zonalWeight * strength * 0.78
+                let zonalWeight = (shadowMask * shadow * 0.72 + midMask * midtone * 0.96 + highMask * highlight * 0.55)
+                let gain = zonalWeight * strength * 0.68
 
-                // 5. 微量染料層色偏與光學密度軟疊加（Soft-Clipping Blend）
-                let greenGrain = organicNoise(fx / baseScale + 17.3, fy / baseScale + 29.1, seed: seed &+ 19) * clumpEnvelope
-                let blueGrain = organicNoise(fx / baseScale + 43.7, fy / baseScale + 11.8, seed: seed &+ 29) * clumpEnvelope
-                let gChroma = grain * (1.0 - chroma) + greenGrain * chroma
-                let bChroma = grain * (1.0 - chroma) + blueGrain * chroma
+                // 4. 極低色偏與對稱軟疊加（防止暗部正向亮點過度放大）
+                let chromaPair = gaussianPair(x &+ 13, y &+ 29, seed &+ 41)
+                let gChroma = grain * (1.0 - chroma) + chromaPair.0 * chroma
+                let bChroma = grain * (1.0 - chroma) + chromaPair.1 * chroma
 
                 let index = (y * width + x) * 4
                 output[index] = filmTint(sample.0, grain, gain, luma: luma)
@@ -308,15 +307,17 @@ nonisolated enum PhotoFinish {
     }
 
     private static func softContrastGrain(_ noise: Float) -> Float {
-        // 增強乳劑顆粒核心存在感，同時在極端值平滑收斂
-        let scaled = noise * 1.35
-        return scaled / (1.0 + abs(scaled) * 0.35)
+        let scaled = noise * 1.15
+        return scaled / (1.0 + abs(scaled) * 0.42)
     }
 
     private static func filmTint(_ base: Float, _ grain: Float, _ gain: Float, luma: Float) -> UInt8 {
-        let color = min(1.65, 0.42 + 0.58 * base / max(luma, 0.06))
-        let softLightCurve = base * (1.0 - base) * 1.85 + 0.38
-        let lifted = base + grain * gain * 0.58 * color * softLightCurve
+        // 限制暗部色彩放大倍率，並對暗部正向亮點做非對稱軟壓縮，使深色區域與亮處顆粒對比自然均勻
+        let color = min(1.22, 0.65 + 0.35 * base / max(luma, 0.14))
+        let toneEnvelope = 0.24 + 0.76 * sqrt(max(0.02, luma)) * (1.0 - 0.35 * luma)
+        let asymmetricDamp: Float = (grain > 0 && luma < 0.28) ? (0.62 + 0.38 * (luma / 0.28)) : 1.0
+        let delta = grain * gain * 0.48 * color * toneEnvelope * asymmetricDamp
+        let lifted = base + delta
         return UInt8(min(255, max(0, (lifted * 255).rounded())))
     }
 
@@ -326,39 +327,58 @@ nonisolated enum PhotoFinish {
         return t * t * (3 - 2 * t)
     }
 
-    /// 2D 梯度雜訊（Gradient / Perlin-style Organic Noise），消除方格感並產生自然鹵化銀團塊
-    private static func organicNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
-        let x0 = Int(floor(x))
-        let y0 = Int(floor(y))
-        let fx = x - Float(x0)
-        let fy = y - Float(y0)
-        // Quintic 平滑插值曲線 6t^5 - 15t^4 + 10t^3，消除晶格邊界折線
-        let ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
-        let uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
-
-        let a = gradDot(x0, y0, fx, fy, seed)
-        let b = gradDot(x0 + 1, y0, fx - 1, fy, seed)
-        let c = gradDot(x0, y0 + 1, fx, fy - 1, seed)
-        let d = gradDot(x0 + 1, y0 + 1, fx - 1, fy - 1, seed)
-
-        let top = a + (b - a) * ux
-        let bottom = c + (d - c) * ux
-        return (top + (bottom - top) * uy) * 1.414
+    /// 各向同性徑向高斯晶格雜訊（Isotropic Radial Kernel Noise），在 3x3 鄰域以圓對稱權重合成，無軸向條紋
+    private static func isotropicKernelNoise(_ x: Float, _ y: Float, seed: UInt32) -> Float {
+        let ix = Int(floor(x))
+        let iy = Int(floor(y))
+        let fx = x - Float(ix)
+        let fy = y - Float(iy)
+        var sum: Float = 0
+        var weightSum: Float = 0
+        for dy in -1...1 {
+            for dx in -1...1 {
+                let cx = Float(dx) + 0.5
+                let cy = Float(dy) + 0.5
+                let jitter = hash2D(ix &+ dx, iy &+ dy, seed)
+                let px = cx + jitter.0 * 0.36 - fx
+                let py = cy + jitter.1 * 0.36 - fy
+                let d2 = px * px + py * py
+                if d2 < 2.1 {
+                    let t = 1.0 - d2 / 2.1
+                    let w = t * t * t
+                    sum += jitter.2 * w
+                    weightSum += w
+                }
+            }
+        }
+        return weightSum > 0 ? (sum / sqrt(weightSum)) * 1.35 : 0
     }
 
-    private static func gradDot(_ ix: Int, _ iy: Int, _ dx: Float, _ dy: Float, _ seed: UInt32) -> Float {
-        let gx = hashUnit(ix, iy, seed)
-        let gy = hashUnit(ix &+ 59, iy &+ 37, seed &+ 97)
-        let len = max(0.001, (gx * gx + gy * gy).squareRoot())
-        return (gx / len) * dx + (gy / len) * dy
+    /// 無方向性 2D 非線性整數雜湊（PCG / Murmur 混合），徹底消除軸向共線與模數截斷偏置
+    private static func hash2D(_ x: Int, _ y: Int, _ seed: UInt32) -> (Float, Float, Float) {
+        var h1 = UInt32(bitPattern: Int32(truncatingIfNeeded: x)) &* 0x85ebca6b
+        var h2 = UInt32(bitPattern: Int32(truncatingIfNeeded: y)) &* 0xc2b2ae35
+        h1 ^= h2 &+ seed &* 0x27d4eb2f
+        h1 = (h1 ^ (h1 >> 16)) &* 0x85ebca6b
+        h1 = (h1 ^ (h1 >> 13)) &* 0xc2b2ae35
+        h1 ^= h1 >> 16
+
+        h2 ^= h1 &* 0x165667b1
+        h2 = (h2 ^ (h2 >> 15)) &* 0x27d4eb2d
+        h2 ^= h2 >> 15
+
+        let h3 = (h1 &* 0x9e3779b1) ^ (h2 >> 1)
+        let scale: Float = 1.0 / 2_147_483_648.0
+        let u1 = Float(Int32(bitPattern: h1)) * scale
+        let u2 = Float(Int32(bitPattern: h2)) * scale
+        let u3 = Float(Int32(bitPattern: h3)) * scale
+        return (u1, u2, u3)
     }
 
-    private static func hashUnit(_ x: Int, _ y: Int, _ seed: UInt32) -> Float {
-        var n = UInt32(bitPattern: Int32(truncatingIfNeeded: x)) &* 374761393
-        n &+= UInt32(bitPattern: Int32(truncatingIfNeeded: y)) &* 668265263
-        n &+= seed
-        n = (n ^ (n >> 13)) &* 1274126177
-        return Float(n % 10_000) / 5_000 - 1
+    private static func gaussianPair(_ x: Int, _ y: Int, _ seed: UInt32) -> (Float, Float) {
+        let h = hash2D(x, y, seed)
+        // 近似高斯分布（Irwin-Hall 零均值對稱合成），消除均勻分布的尖銳邊界
+        return ((h.0 + h.1) * 0.7071, (h.1 + h.2) * 0.7071)
     }
 
     private static func bilinear(

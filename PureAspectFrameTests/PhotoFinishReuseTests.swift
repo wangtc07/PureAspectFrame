@@ -176,17 +176,32 @@ struct PhotoFinishReuseTests {
         #expect(meanAbsoluteDeviation(dark, from: 0.16) > meanAbsoluteDeviation(bright, from: 0.9) * 2)
     }
 
-    @Test func filmGrainHasOrganicClumpingInsteadOfUniformSpecks() throws {
+    @Test func filmGrainIsIsotropicAndBalancedAcrossShadowsAndMidtones() throws {
         PhotoFinish.resetReuseCache()
-        let photo = flatGray(width: 120, height: 120, level: 0.42)
-        let grainedImage = try #require(grained(photo, size: 50, strength: 80))
-        // VSCO 風格的顆粒在平坦區域應具備空間叢聚（Clumping）與局部濃度起伏，
-        // 相鄰像素具備正向空間關聯，且不同小區塊間的顆粒強度具備自然高低起伏（非全圖死板均勻）
-        #expect(adjacentCorrelation(grainedImage) > 0.22)
-        #expect(patchDeviationSpread(grainedImage, patchSize: 6) > 1.8)
+        let flat = flatGray(width: 160, height: 160, level: 0.45)
+        let grainedFlat = try #require(grained(flat, size: 54, strength: 98))
+
+        // 1. 各向同性與無軸向條紋感（Isotropic & No Directional Streaks）：
+        // 消除 Perlin 軸向晶格與低頻斑塊造成的局部均值偏移與垂直/水平長距離殘留相關性
+        let corrH2 = abs(directionalCorrelation(grainedFlat, dx: 2, dy: 0))
+        let corrV2 = abs(directionalCorrelation(grainedFlat, dx: 0, dy: 2))
+        #expect(max(corrH2, corrV2) < 0.008)
+        #expect(patchMeanSpread(grainedFlat, patchSize: 5) < 0.38)
+        #expect(patchDeviationSpread(grainedFlat, patchSize: 6) < 0.32)
+
+        // 2. 深色區域與中間調區域的對比均衡（如圖1 vs 圖2）：
+        // 暗部 (level 0.16) 與中灰牆面 (level 0.48) 的顆粒視覺對比應均衡，暗部振幅不可突兀（應 <= 中灰牆面的 0.65 倍，且最大亮點增量 < 7.5）
+        PhotoFinish.resetReuseCache()
+        let shadowRegion = try #require(grained(flatGray(width: 96, height: 96, level: 0.16), size: 54, strength: 98))
+        PhotoFinish.resetReuseCache()
+        let midWall = try #require(grained(flatGray(width: 96, height: 96, level: 0.48), size: 54, strength: 98))
+        let shadowDev = meanAbsoluteDeviation(shadowRegion, from: 0.16)
+        let midDev = meanAbsoluteDeviation(midWall, from: 0.48)
+        #expect(shadowDev <= midDev * 0.65)
+        #expect(maxBrightSpike(shadowRegion, baseLevel: 0.16) < 7.5)
     }
 
-    private func adjacentCorrelation(_ image: CGImage) -> Double {
+    private func directionalCorrelation(_ image: CGImage, dx: Int, dy: Int) -> Double {
         let samples = reds(image).map { Double($0) }
         let width = image.width
         let height = image.height
@@ -194,15 +209,51 @@ struct PhotoFinishReuseTests {
         let mean = samples.reduce(0, +) / Double(samples.count)
         var num = 0.0
         var den = 0.0
-        for y in 0..<height {
-            for x in 0..<(width - 1) {
+        let yStart = max(0, -dy)
+        let yEnd = min(height, height - dy)
+        let xStart = max(0, -dx)
+        let xEnd = min(width, width - dx)
+        for y in yStart..<yEnd {
+            for x in xStart..<xEnd {
                 let a = samples[y * width + x] - mean
-                let b = samples[y * width + x + 1] - mean
+                let b = samples[(y + dy) * width + (x + dx)] - mean
                 num += a * b
                 den += a * a
             }
         }
         return den > 0 ? num / den : 0
+    }
+
+    private func patchMeanSpread(_ image: CGImage, patchSize: Int) -> Double {
+        let samples = reds(image).map { Double($0) }
+        let width = image.width
+        let height = image.height
+        var patchMeans: [Double] = []
+        var y = 0
+        while y + patchSize <= height {
+            var x = 0
+            while x + patchSize <= width {
+                var sum = 0.0
+                for dy in 0..<patchSize {
+                    for dx in 0..<patchSize {
+                        sum += samples[(y + dy) * width + (x + dx)]
+                    }
+                }
+                patchMeans.append(sum / Double(patchSize * patchSize))
+                x += patchSize
+            }
+            y += patchSize
+        }
+        guard patchMeans.count > 1 else { return 0 }
+        let mean = patchMeans.reduce(0, +) / Double(patchMeans.count)
+        let variance = patchMeans.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(patchMeans.count)
+        return variance.squareRoot()
+    }
+
+    private func maxBrightSpike(_ image: CGImage, baseLevel: Double) -> Double {
+        let base = baseLevel * 255.0
+        let samples = reds(image).map { Double($0) }
+        return samples.map { $0 - base }.max() ?? 0
     }
 
     private func patchDeviationSpread(_ image: CGImage, patchSize: Int) -> Double {
