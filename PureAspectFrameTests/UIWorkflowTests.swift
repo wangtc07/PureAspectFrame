@@ -827,6 +827,38 @@ struct UIWorkflowTests {
         // 只有在使用者明確切換至輸出設定 (.output) 時，才顯示 OutputPreviewView 並計算噪點。
         #expect(EditorView.shouldShowOutputPreview(level: .output) == true)
     }
+
+    @Test func testArtworkDetailPreviewDismissGestureCalculations() {
+        // 1. 黑色背景不透明度 (backdropOpacity)
+        // 未處於下滑時維持 1.0
+        #expect(ArtworkDetailPreviewView.calculateBackdropOpacity(dragY: 100, isDraggingDown: false) == 1.0)
+        // dragY = 0 時為 1.0
+        #expect(ArtworkDetailPreviewView.calculateBackdropOpacity(dragY: 0, isDraggingDown: true) == 1.0)
+        // dragY = 140 (中途) 時平滑漸淡
+        let midOpacity = ArtworkDetailPreviewView.calculateBackdropOpacity(dragY: 140, isDraggingDown: true)
+        #expect(midOpacity > 0.5 && midOpacity < 0.65)
+        // 下滑達 280+ 時達到底線 (1.0 - 0.85 = 0.15)
+        #expect(abs(ArtworkDetailPreviewView.calculateBackdropOpacity(dragY: 350, isDraggingDown: true) - 0.15) < 0.001)
+
+        // 2. 下滑跟手縮小比例 (dismissScale)
+        // 未處於下滑時維持 1.0
+        #expect(ArtworkDetailPreviewView.calculateDismissScale(dragY: 100, isDraggingDown: false) == 1.0)
+        // dragY = 0 時為 1.0
+        #expect(ArtworkDetailPreviewView.calculateDismissScale(dragY: 0, isDraggingDown: true) == 1.0)
+        // dragY = 160 (中途) 時等比縮小
+        let midScale = ArtworkDetailPreviewView.calculateDismissScale(dragY: 160, isDraggingDown: true)
+        #expect(midScale > 0.75 && midScale < 0.80)
+        // 下滑達 320+ 時達到最小縮放 0.54
+        #expect(abs(ArtworkDetailPreviewView.calculateDismissScale(dragY: 320, isDraggingDown: true) - 0.54) < 0.001)
+
+        // 3. 放開時返回判定門檻 (shouldDismissOnEnded)
+        // 輕微位移與慣性：不觸發返回
+        #expect(ArtworkDetailPreviewView.shouldDismissOnEnded(dragY: 15, predictedDy: 30) == false)
+        // 位移超過 45pt：觸發返回
+        #expect(ArtworkDetailPreviewView.shouldDismissOnEnded(dragY: 46, predictedDy: 0) == true)
+        // 慣性預測超過 90pt：觸發返回
+        #expect(ArtworkDetailPreviewView.shouldDismissOnEnded(dragY: 20, predictedDy: 95) == true)
+    }
 }
 
 

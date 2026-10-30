@@ -37,6 +37,10 @@ public struct ArtworkDetailPreviewView: View {
     /// 拖曳方向鎖定（區分水平切換相片 vs 垂直/放大平移）
     @State private var dragAxisLock: Axis? = nil
 
+    /// 下滑返回首頁互動狀態（對齊 iOS 系統相簿與 ChekiLens）
+    @State private var isDraggingDownToDismiss: Bool = false
+    @State private var dismissDragOffset: CGSize = .zero
+
     /// 點擊畫面隱藏/顯示上下工具列（沉浸式全螢幕檢視）
     @State private var isChromeHidden: Bool = false
     @State private var showingInfoSheet: Bool = false
@@ -75,32 +79,63 @@ public struct ArtworkDetailPreviewView: View {
         (zoomScale * activePinchScale) > 1.02
     }
 
+    // MARK: - 下滑手勢計算（對齊 iOS 系統相簿與 ChekiLens）
+    public static func calculateBackdropOpacity(dragY: CGFloat, isDraggingDown: Bool) -> Double {
+        guard isDraggingDown else { return 1.0 }
+        let positiveY = max(0, dragY)
+        let progress = min(1.0, Double(positiveY / 280.0))
+        return max(0.12, 1.0 - progress * 0.85)
+    }
+
+    public static func calculateDismissScale(dragY: CGFloat, isDraggingDown: Bool) -> CGFloat {
+        guard isDraggingDown else { return 1.0 }
+        let positiveY = max(0, dragY)
+        let progress = min(1.0, positiveY / 320.0)
+        return 1.0 - progress * 0.46
+    }
+
+    public static func shouldDismissOnEnded(dragY: CGFloat, predictedDy: CGFloat) -> Bool {
+        return dragY > 45 || predictedDy > 90
+    }
+
+    /// 黑色背景不透明度（隨手指下滑距離平滑淡出）
+    private var backdropOpacity: Double {
+        Self.calculateBackdropOpacity(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
+    }
+
+    /// 下滑跟手期間的即時縮放比例（隨手指下滑距離平滑縮小）
+    private var interactiveDismissDragScale: CGFloat {
+        Self.calculateDismissScale(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
+    }
+
     public var body: some View {
         ZStack {
-            // 背景底色：深色沉浸式全螢幕
+            // 背景底色：深色沉浸式全螢幕（隨手指下滑平滑淡出透出底層首頁）
             Color.black
+                .opacity(backdropOpacity)
                 .ignoresSafeArea()
 
             if let activeRecord = currentRecord {
-                // 1. 中央核心圖片檢視區（支援雙指縮放、雙擊放大、拖曳平移）
+                // 1. 中央核心圖片檢視區（支援雙指縮放、雙擊放大、拖曳平移、下滑跟手返回）
                 GeometryReader { proxy in
                     mainPhotoViewer(record: activeRecord, size: proxy.size)
                 }
 
-                // 2. 頂部與底部懸浮控制列（常駐視圖樹，透過 opacity/offset 切換，消除視圖增刪抖動）
+                // 2. 頂部與底部懸浮控制列（常駐視圖樹，透過 opacity/offset 切換，下滑時淡出）
+                let hideChrome = isChromeHidden || isDraggingDownToDismiss
                 VStack {
                     topOverlayNavigationBar(record: activeRecord)
-                        .opacity(isChromeHidden ? 0.0 : 1.0)
-                        .offset(y: isChromeHidden ? -18 : 0)
+                        .opacity(hideChrome ? 0.0 : 1.0)
+                        .offset(y: hideChrome ? -18 : 0)
 
                     Spacer()
 
                     bottomControlsStack(record: activeRecord)
-                        .opacity(isChromeHidden ? 0.0 : 1.0)
-                        .offset(y: isChromeHidden ? 22 : 0)
+                        .opacity(hideChrome ? 0.0 : 1.0)
+                        .offset(y: hideChrome ? 22 : 0)
                 }
-                .allowsHitTesting(!isChromeHidden)
-                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isChromeHidden)
+                .allowsHitTesting(!hideChrome)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: hideChrome)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "photo")
@@ -239,6 +274,7 @@ public struct ArtworkDetailPreviewView: View {
         .clipped()
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
+            guard !isDraggingDownToDismiss else { return }
             // 雙擊：已放大時彈簧還原至 1.0x；未放大時平滑放大至 2.5x 並進入沉浸全螢幕
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 if isImageZoomed {
@@ -254,6 +290,7 @@ public struct ArtworkDetailPreviewView: View {
             }
         }
         .onTapGesture(count: 1) {
+            guard !isDraggingDownToDismiss else { return }
             // 單擊：切換頂部與底部工具列顯隱
             withAnimation(.easeInOut(duration: 0.2)) {
                 isChromeHidden.toggle()
@@ -303,13 +340,54 @@ public struct ArtworkDetailPreviewView: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
 
+                // 1. 若已經處於下拉返回狀態，直接 1:1 跟隨手指位移
+                if isDraggingDownToDismiss {
+                    dismissDragOffset = CGSize(width: dx, height: max(-10, dy))
+                    return
+                }
+
+                // 2. 下拉手勢判定優先權：只要手指朝下移動（dy > 0 且 dy > abs(dx) * 0.55，或 dy > 14），立即進入下拉返回模式
+                if dy > 0 && (dy > abs(dx) * 0.55 || dy > 14) {
+                    dragAxisLock = .vertical
+                    isDraggingDownToDismiss = true
+                    dismissDragOffset = CGSize(width: dx, height: dy)
+                    return
+                }
+
+                // 3. 判斷水平滑動或鎖定
                 if dragAxisLock == nil {
                     if abs(dx) > 6 || abs(dy) > 6 {
-                        dragAxisLock = abs(dx) >= abs(dy) ? .horizontal : .vertical
+                        if dy > 0 && dy > abs(dx) * 0.5 {
+                            dragAxisLock = .vertical
+                            isDraggingDownToDismiss = true
+                            dismissDragOffset = CGSize(width: dx, height: dy)
+                            return
+                        } else if abs(dx) >= abs(dy) {
+                            dragAxisLock = .horizontal
+                        } else {
+                            dragAxisLock = .vertical
+                        }
                     }
                 }
 
+                if dragAxisLock == .vertical {
+                    if dy > 0 || isDraggingDownToDismiss {
+                        isDraggingDownToDismiss = true
+                        dismissDragOffset = CGSize(width: dx, height: max(-10, dy))
+                    }
+                    return
+                }
+
                 guard dragAxisLock == .horizontal else { return }
+
+                // 水平滑動時若使用者突然朝下拖曳 (dy > 24 且 dy > abs(dx) * 1.2)，轉向為下拉返回
+                if dy > 24 && dy > abs(dx) * 1.2 {
+                    dragAxisLock = .vertical
+                    horizontalDragOffset = 0
+                    isDraggingDownToDismiss = true
+                    dismissDragOffset = CGSize(width: dx, height: dy)
+                    return
+                }
 
                 let count = allArtworks.count
                 let idx = currentIndex
@@ -339,7 +417,26 @@ public struct ArtworkDetailPreviewView: View {
                 }
 
                 let dx = value.translation.width
+                let dy = value.translation.height
                 let predictedDx = value.predictedEndTranslation.width
+                let predictedDy = value.predictedEndTranslation.height
+
+                // 下拉返回結束判定
+                if isDraggingDownToDismiss {
+                    if Self.shouldDismissOnEnded(dragY: dy, predictedDy: predictedDy) {
+                        #if canImport(UIKit)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        #endif
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            isDraggingDownToDismiss = false
+                            dismissDragOffset = .zero
+                        }
+                    }
+                    return
+                }
+
                 let threshold: CGFloat = min(75.0, viewportSize.width * 0.18)
                 let idx = currentIndex
                 let count = allArtworks.count
@@ -371,17 +468,37 @@ public struct ArtworkDetailPreviewView: View {
     private func singlePhotoView(record: ArtworkRecord, size: CGSize, isCurrent: Bool) -> some View {
         ZStack {
             if let image = loadUIImage(for: record) {
-                let effectiveScale = isCurrent ? (zoomScale * activePinchScale) : 1.0
-                let effectiveOffset = isCurrent ? CGSize(
-                    width: zoomPanOffset.width + activeZoomPanDelta.width,
-                    height: zoomPanOffset.height + activeZoomPanDelta.height
-                ) : .zero
+                let effectiveScale: CGFloat = {
+                    guard isCurrent else { return 1.0 }
+                    if isDraggingDownToDismiss {
+                        return interactiveDismissDragScale
+                    }
+                    if isImageZoomed {
+                        return zoomScale * activePinchScale
+                    }
+                    return 1.0
+                }()
+
+                let effectiveOffset: CGSize = {
+                    guard isCurrent else { return .zero }
+                    if isDraggingDownToDismiss {
+                        return dismissDragOffset
+                    }
+                    if isImageZoomed {
+                        return CGSize(
+                            width: zoomPanOffset.width + activeZoomPanDelta.width,
+                            height: zoomPanOffset.height + activeZoomPanDelta.height
+                        )
+                    }
+                    return .zero
+                }()
 
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
                     .scaleEffect(effectiveScale)
                     .offset(effectiveOffset)
+                    .opacity(!isCurrent && isDraggingDownToDismiss ? 0.0 : 1.0)
             } else {
                 ProgressView()
                     .tint(.white)

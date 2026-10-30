@@ -135,6 +135,7 @@ public struct HomeView: View {
                     deleteSingleArtwork(targetRecord)
                 }
             )
+            .presentationBackground(.clear)
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareActivityView(activityItems: exportItems)
