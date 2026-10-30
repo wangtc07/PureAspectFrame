@@ -117,6 +117,16 @@ public struct EditorView: View {
         return overlap + keyboardDismissGap
     }
 
+    /// 只有在進入「輸出設定」層級 (.output) 時才呈現成品預覽並計算噪點；
+    /// 平常畫布與初始載入（包含再編輯）一律顯示向量畫布 Stage，以保證秒開畫布與流暢編輯。
+    public static func shouldShowOutputPreview(level: EditorBottomLevel) -> Bool {
+        level == .output
+    }
+
+    private var isShowingOutputPreview: Bool {
+        Self.shouldShowOutputPreview(level: currentLevel)
+    }
+
     @State public var session: EditSession
     @State private var currentLevel: EditorBottomLevel = .basic
     @State private var isBottomPanelCollapsed: Bool = false
@@ -211,7 +221,7 @@ public struct EditorView: View {
                     // 畫布座標固定。編輯欄疊在下方，鍵盤只推高欄位，圖片繞剩餘區域中心縮放。
                     ZStack(alignment: .bottom) {
                         Group {
-                            if session.displayedDocument.output.isAdded {
+                            if isShowingOutputPreview {
                                 OutputPreviewView(
                                     session: session,
                                     reservedBottom: bottomChromeHeight + bottomPadding,
@@ -238,7 +248,7 @@ public struct EditorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .zIndex(0)
 
-                if session.displayedDocument.output.isAdded, outputIsCalculating {
+                if isShowingOutputPreview, outputIsCalculating {
                     OutputCalculatingVeil(
                         screen: rootGeo.size,
                         reservedBottom: bottomChromeHeight + bottomPadding

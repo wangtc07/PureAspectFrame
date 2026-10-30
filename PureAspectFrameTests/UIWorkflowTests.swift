@@ -815,5 +815,18 @@ struct UIWorkflowTests {
         #expect(loadedEntry?.cgImage?.height == rawPhotoCG.height)
         #endif
     }
+
+    @Test func testEditorOutputPreviewOnlyShownInOutputLevel() {
+        // 進入編輯器時，即便既有作品已包含 output 設定（isAdded == true），
+        // 初始狀態 (.basic) 也不應進入 OutputPreviewView 計算噪點，以保證秒開畫布。
+        #expect(EditorView.shouldShowOutputPreview(level: .basic) == false)
+        #expect(EditorView.shouldShowOutputPreview(level: .tools) == false)
+        #expect(EditorView.shouldShowOutputPreview(level: .options(.photo)) == false)
+        #expect(EditorView.shouldShowOutputPreview(level: .adjust(.photo, .photoCrop)) == false)
+
+        // 只有在使用者明確切換至輸出設定 (.output) 時，才顯示 OutputPreviewView 並計算噪點。
+        #expect(EditorView.shouldShowOutputPreview(level: .output) == true)
+    }
 }
+
 
