@@ -128,14 +128,23 @@ public struct HomeView: View {
                 assetLocalIdentifier: loadedAssetLocalIdentifier
             )
         }
-        .fullScreenCover(item: $previewingArtwork) { record in
-            ArtworkDetailPreviewView(
-                record: record,
-                onDelete: { targetRecord in
-                    deleteSingleArtwork(targetRecord)
-                }
-            )
-            .presentationBackground(.clear)
+        .overlay {
+            if let record = previewingArtwork {
+                ArtworkDetailPreviewView(
+                    record: record,
+                    onDismiss: {
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            previewingArtwork = nil
+                        }
+                    },
+                    onDelete: { targetRecord in
+                        deleteSingleArtwork(targetRecord)
+                    }
+                )
+                .ignoresSafeArea()
+                .zIndex(200)
+                .transition(.opacity)
+            }
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareActivityView(activityItems: exportItems)
@@ -480,7 +489,9 @@ public struct HomeView: View {
                 #endif
                 selectionState.toggle(record.id)
             } else {
-                previewingArtwork = record
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    previewingArtwork = record
+                }
             }
         }
         .task(id: record.id) {

@@ -18,6 +18,7 @@ public struct ArtworkDetailPreviewView: View {
 
     /// 初始點進來的作品
     private let initialArtworkID: UUID
+    public var onDismiss: (() -> Void)?
     public var onReEdit: ((ArtworkRecord, UIImage?) -> Void)?
     public var onDelete: ((ArtworkRecord) -> Void)?
 
@@ -41,6 +42,9 @@ public struct ArtworkDetailPreviewView: View {
     @State private var isDraggingDownToDismiss: Bool = false
     @State private var dismissDragOffset: CGSize = .zero
 
+    /// 下滑或返回關閉中的過渡狀態（黑色背景固定滿版平滑淡出，消除頂部下移斷層）
+    @State private var isDismissing: Bool = false
+
     /// 點擊畫面隱藏/顯示上下工具列（沉浸式全螢幕檢視）
     @State private var isChromeHidden: Bool = false
     @State private var showingInfoSheet: Bool = false
@@ -54,11 +58,13 @@ public struct ArtworkDetailPreviewView: View {
 
     public init(
         record: ArtworkRecord,
+        onDismiss: (() -> Void)? = nil,
         onReEdit: ((ArtworkRecord, UIImage?) -> Void)? = nil,
         onDelete: ((ArtworkRecord) -> Void)? = nil
     ) {
         self.initialArtworkID = record.id
         self._currentArtworkID = State(initialValue: record.id)
+        self.onDismiss = onDismiss
         self.onReEdit = onReEdit
         self.onDelete = onDelete
     }
@@ -98,14 +104,20 @@ public struct ArtworkDetailPreviewView: View {
         return dragY > 45 || predictedDy > 90
     }
 
-    /// 黑色背景不透明度（隨手指下滑距離平滑淡出）
+    /// 黑色背景不透明度（隨手指下滑距離平滑淡出，關閉時平滑淡出至 0）
     private var backdropOpacity: Double {
-        Self.calculateBackdropOpacity(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
+        if isDismissing {
+            return 0.0
+        }
+        return Self.calculateBackdropOpacity(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
     }
 
     /// 下滑跟手期間的即時縮放比例（隨手指下滑距離平滑縮小）
     private var interactiveDismissDragScale: CGFloat {
-        Self.calculateDismissScale(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
+        if isDismissing {
+            return 0.54
+        }
+        return Self.calculateDismissScale(dragY: dismissDragOffset.height, isDraggingDown: isDraggingDownToDismiss)
     }
 
     public var body: some View {
@@ -122,7 +134,7 @@ public struct ArtworkDetailPreviewView: View {
                 }
 
                 // 2. 頂部與底部懸浮控制列（常駐視圖樹，透過 opacity/offset 切換，下滑時淡出）
-                let hideChrome = isChromeHidden || isDraggingDownToDismiss
+                let hideChrome = isChromeHidden || isDraggingDownToDismiss || isDismissing
                 VStack {
                     topOverlayNavigationBar(record: activeRecord)
                         .opacity(hideChrome ? 0.0 : 1.0)
@@ -189,7 +201,7 @@ public struct ArtworkDetailPreviewView: View {
         HStack(alignment: .center, spacing: ChromeMetrics.groupSpacing) {
             // 左側：圓形液態玻璃返回按鈕
             Button {
-                dismiss()
+                performBackDismiss()
             } label: {
                 Image(systemName: "chevron.backward")
                     .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
@@ -424,10 +436,7 @@ public struct ArtworkDetailPreviewView: View {
                 // 下拉返回結束判定
                 if isDraggingDownToDismiss {
                     if Self.shouldDismissOnEnded(dragY: dy, predictedDy: predictedDy) {
-                        #if canImport(UIKit)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        #endif
-                        dismiss()
+                        performAnimatedDismiss()
                     } else {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                             isDraggingDownToDismiss = false
@@ -442,17 +451,11 @@ public struct ArtworkDetailPreviewView: View {
                 let count = allArtworks.count
 
                 if (dx < -threshold || predictedDx < -140), idx + 1 < count {
-                    #if canImport(UIKit)
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    #endif
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                         selectFilmstripItem(allArtworks[idx + 1])
                         horizontalDragOffset = 0
                     }
                 } else if (dx > threshold || predictedDx > 140), idx > 0 {
-                    #if canImport(UIKit)
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    #endif
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                         selectFilmstripItem(allArtworks[idx - 1])
                         horizontalDragOffset = 0
@@ -470,7 +473,7 @@ public struct ArtworkDetailPreviewView: View {
             if let image = loadUIImage(for: record) {
                 let effectiveScale: CGFloat = {
                     guard isCurrent else { return 1.0 }
-                    if isDraggingDownToDismiss {
+                    if isDraggingDownToDismiss || isDismissing {
                         return interactiveDismissDragScale
                     }
                     if isImageZoomed {
@@ -481,7 +484,7 @@ public struct ArtworkDetailPreviewView: View {
 
                 let effectiveOffset: CGSize = {
                     guard isCurrent else { return .zero }
-                    if isDraggingDownToDismiss {
+                    if isDraggingDownToDismiss || isDismissing {
                         return dismissDragOffset
                     }
                     if isImageZoomed {
@@ -498,7 +501,7 @@ public struct ArtworkDetailPreviewView: View {
                     .scaledToFit()
                     .scaleEffect(effectiveScale)
                     .offset(effectiveOffset)
-                    .opacity(!isCurrent && isDraggingDownToDismiss ? 0.0 : 1.0)
+                    .opacity(!isCurrent && (isDraggingDownToDismiss || isDismissing) ? 0.0 : 1.0)
             } else {
                 ProgressView()
                     .tint(.white)
@@ -656,9 +659,6 @@ public struct ArtworkDetailPreviewView: View {
     // MARK: - 互動邏輯
     private func selectFilmstripItem(_ item: ArtworkRecord) {
         guard item.id != currentArtworkID else { return }
-        #if canImport(UIKit)
-        UISelectionFeedbackGenerator().selectionChanged()
-        #endif
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             currentArtworkID = item.id
             zoomScale = 1.0
@@ -667,6 +667,39 @@ public struct ArtworkDetailPreviewView: View {
             activeZoomPanDelta = .zero
         }
         prefetchNeighboringImages()
+    }
+
+    private func performDismiss() {
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func performAnimatedDismiss() {
+        guard !isDismissing else { return }
+        withAnimation(.easeOut(duration: 0.22)) {
+            isDismissing = true
+            isDraggingDownToDismiss = true
+            dismissDragOffset = CGSize(
+                width: dismissDragOffset.width,
+                height: max(160, dismissDragOffset.height + 140)
+            )
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.21) {
+            performDismiss()
+        }
+    }
+
+    private func performBackDismiss() {
+        guard !isDismissing else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            isDismissing = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
+            performDismiss()
+        }
     }
 
     private func prefetchNeighboringImages() {
@@ -703,7 +736,7 @@ public struct ArtworkDetailPreviewView: View {
         if let next = nextItem {
             currentArtworkID = next.id
         } else {
-            dismiss()
+            performAnimatedDismiss()
         }
     }
 

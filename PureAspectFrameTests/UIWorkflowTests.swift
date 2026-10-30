@@ -651,16 +651,20 @@ struct UIWorkflowTests {
         let record = ArtworkRecord(title: "測試相片", thumbnailData: Data([0x01]))
         var didReEdit = false
         var didDelete = false
+        var didDismiss = false
 
         let view = ArtworkDetailPreviewView(
             record: record,
+            onDismiss: { didDismiss = true },
             onReEdit: { _, _ in didReEdit = true },
             onDelete: { _ in didDelete = true }
         )
         view.onReEdit?(record, nil)
         view.onDelete?(record)
+        view.onDismiss?()
         #expect(didReEdit == true)
         #expect(didDelete == true)
+        #expect(didDismiss == true)
     }
 
     @Test func testArtworkFavoriteAndExifProperties() throws {
