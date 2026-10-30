@@ -43,6 +43,7 @@ public struct HomeView: View {
     
     // 放大預覽狀態
     @State private var previewingArtwork: ArtworkRecord? = nil
+    @State private var loadedAssetLocalIdentifier: String? = nil
     
     // 多選與批次操作狀態
     @State private var isSelectMode: Bool = false
@@ -123,7 +124,8 @@ public struct HomeView: View {
                     get: { loadedCGImage ?? DemoImageProvider.makeDemoImage() },
                     set: { loadedCGImage = $0 }
                 ),
-                initialExif: loadedExif
+                initialExif: loadedExif,
+                assetLocalIdentifier: loadedAssetLocalIdentifier
             )
         }
         .fullScreenCover(item: $previewingArtwork) { record in
@@ -215,6 +217,7 @@ public struct HomeView: View {
                     let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
                     loadedExif = exif
                     loadedCGImage = finalCG
+                    loadedAssetLocalIdentifier = item.itemIdentifier
                     if isQuickImportMode {
                         activeSheet = .quickImport
                     } else {

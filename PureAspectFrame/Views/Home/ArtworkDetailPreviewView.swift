@@ -136,7 +136,12 @@ public struct ArtworkDetailPreviewView: View {
         } message: {
             Text("刪除後將無法復原。")
         }
-        .fullScreenCover(item: $editingSession) { session in
+        .fullScreenCover(item: $editingSession, onDismiss: {
+            #if canImport(UIKit)
+            ArtworkPreviewImageCache.clear()
+            #endif
+            prefetchNeighboringImages()
+        }) { session in
             EditorView(session: session)
         }
         .onAppear {

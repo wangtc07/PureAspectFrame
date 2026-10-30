@@ -333,10 +333,18 @@ public final class EditSession {
                 context.insert(record)
             }
 
+            if let localId = item.entry.assetLocalIdentifier {
+                record.assetLocalIdentifier = localId
+            }
+            if let sourceCG = item.entry.cgImage {
+                let sourceData = ArtworkImageCacheService.makeJPEG(from: sourceCG, maxDimension: 2560, compressionQuality: 0.85)
+                record.sourceImageData = sourceData
+            }
+
             record.batchID = batchID
             record.thumbnailData = item.thumbnailData
             record.previewImageData = item.previewImageData
-            record.diskSizeBytes = Int64((item.thumbnailData?.count ?? 0) + (item.previewImageData?.count ?? 0))
+            record.diskSizeBytes = Int64((item.thumbnailData?.count ?? 0) + (item.previewImageData?.count ?? 0) + (record.sourceImageData?.count ?? 0))
             if let exif = item.entry.exif, let data = try? JSONEncoder().encode(exif) {
                 record.exifJSON = String(data: data, encoding: .utf8)
             }

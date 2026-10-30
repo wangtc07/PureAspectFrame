@@ -149,11 +149,13 @@ public struct EditorView: View {
     // MARK: - 相容建構子 (供 HomeView, QuickImportView, ContentView 使用)
     public init(
         sourceImage: Binding<CGImage>,
-        initialExif: ExifMetadata? = nil
+        initialExif: ExifMetadata? = nil,
+        assetLocalIdentifier: String? = nil
     ) {
         let entry = PhotoEntry(
             pixelSize: CGSize(width: sourceImage.wrappedValue.width, height: sourceImage.wrappedValue.height),
             exif: initialExif,
+            assetLocalIdentifier: assetLocalIdentifier,
             cgImage: sourceImage.wrappedValue
         )
         self.init(session: EditSession(entries: [entry]))

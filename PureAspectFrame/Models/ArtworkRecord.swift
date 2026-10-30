@@ -23,6 +23,10 @@ public final class ArtworkRecord {
     /// 完整渲染完成圖檔（當 policy == .fullImage 時存在）
     @Attribute(.externalStorage)
     public var exportedImageData: Data?
+
+    /// 未加框、未加底欄之原始照片影像資料（供再編輯時還原，徹底防止二次邊框疊加）
+    @Attribute(.externalStorage)
+    public var sourceImageData: Data?
     
     /// 當時套用之完整設定 JSON
     public var settingsJSON: String
@@ -52,6 +56,7 @@ public final class ArtworkRecord {
         thumbnailData: Data? = nil,
         previewImageData: Data? = nil,
         exportedImageData: Data? = nil,
+        sourceImageData: Data? = nil,
         settingsJSON: String = "{}",
         documentJSON: String? = nil,
         cropJSON: String? = nil,
@@ -69,6 +74,7 @@ public final class ArtworkRecord {
         self.thumbnailData = thumbnailData
         self.previewImageData = previewImageData
         self.exportedImageData = exportedImageData
+        self.sourceImageData = sourceImageData
         self.settingsJSON = settingsJSON
         self.documentJSON = documentJSON
         self.cropJSON = cropJSON

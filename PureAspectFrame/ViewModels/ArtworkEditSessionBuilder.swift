@@ -17,6 +17,11 @@ public enum ArtworkEditSessionBuilder {
     ) -> EditSession {
         var baseCG = fallbackImage
         #if canImport(UIKit)
+        // 優先順序 1：未加框原圖備份 (sourceImageData)
+        if baseCG == nil, let sourceData = record.sourceImageData, let uiImg = UIImage(data: sourceData) {
+            baseCG = uiImg.normalizedCGImage()
+        }
+        // 優先順序 2：預覽渲染圖 (displayPreviewData - 僅作極端防禦降級)
         if baseCG == nil, let data = record.displayPreviewData, let uiImg = UIImage(data: data) {
             baseCG = uiImg.normalizedCGImage()
         }
@@ -44,7 +49,7 @@ public enum ArtworkEditSessionBuilder {
         return session
     }
 
-    /// 異步構建 EditSession（優先從系統相簿載入無邊框原圖，若無法取得則降級使用預覽圖）
+    /// 異步構建 EditSession（優先從系統相簿載入無邊框原圖，若無法取得則降級使用 sourceImageData）
     public static func makeSessionAsync(
         for record: ArtworkRecord,
         fallbackImage: CGImage? = nil
@@ -61,17 +66,47 @@ public enum ArtworkEditSessionBuilder {
                 options.deliveryMode = .highQualityFormat
                 options.isSynchronous = false
 
+                // 優先使用 requestImageDataAndOrientation 保證只回調一次並取得未加工原圖
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    PHImageManager.default().requestImage(
-                        for: asset,
-                        targetSize: PHImageManagerMaximumSize,
-                        contentMode: .default,
-                        options: options
-                    ) { uiImg, _ in
-                        if let uiImg {
+                    var hasResumed = false
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                        guard !hasResumed else { return }
+                        hasResumed = true
+                        if let data, let uiImg = UIImage(data: data) {
                             loadedCG = uiImg.normalizedCGImage()
                         }
                         continuation.resume()
+                    }
+                }
+
+                // 備用：若 Data 未取得，使用 requestImage
+                if loadedCG == nil {
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        var hasResumed = false
+                        PHImageManager.default().requestImage(
+                            for: asset,
+                            targetSize: PHImageManagerMaximumSize,
+                            contentMode: .default,
+                            options: options
+                        ) { uiImg, info in
+                            let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                            if let uiImg, !isDegraded {
+                                loadedCG = uiImg.normalizedCGImage()
+                                if !hasResumed {
+                                    hasResumed = true
+                                    continuation.resume()
+                                }
+                            } else if isDegraded {
+                                if loadedCG == nil, let uiImg {
+                                    loadedCG = uiImg.normalizedCGImage()
+                                }
+                            } else {
+                                if !hasResumed {
+                                    hasResumed = true
+                                    continuation.resume()
+                                }
+                            }
+                        }
                     }
                 }
             }

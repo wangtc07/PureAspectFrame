@@ -786,5 +786,34 @@ struct UIWorkflowTests {
         #expect(ArtworkPreviewImageCache.image(for: recordId) == nil)
         #endif
     }
+
+    @Test func testArtworkEditSessionPrefersSourceImageDataOverPreviewData() {
+        let rawPhotoCG = makeTestImage()
+        let recordId = UUID()
+        let batchId = UUID()
+
+        #if canImport(UIKit)
+        let rawData = UIImage(cgImage: rawPhotoCG).jpegData(compressionQuality: 0.8)
+        // 模擬已渲染成帶邊框的大圖
+        let borderedData = Data([0x01, 0x02, 0x03, 0x04])
+
+        let record = ArtworkRecord(
+            id: recordId,
+            title: "Test Bordered Record",
+            storagePolicy: .settingsOnly,
+            previewImageData: borderedData,
+            sourceImageData: rawData,
+            batchID: batchId
+        )
+
+        let session = ArtworkEditSessionBuilder.makeSession(for: record)
+        #expect(session.entries.count == 1)
+        let loadedEntry = session.entries.first
+        #expect(loadedEntry?.cgImage != nil)
+        // 載入的應該是未加框原圖 rawPhotoCG 的尺寸，而非 borderedData
+        #expect(loadedEntry?.cgImage?.width == rawPhotoCG.width)
+        #expect(loadedEntry?.cgImage?.height == rawPhotoCG.height)
+        #endif
+    }
 }
 

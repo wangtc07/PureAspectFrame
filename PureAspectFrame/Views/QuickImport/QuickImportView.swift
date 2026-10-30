@@ -179,13 +179,16 @@ public struct QuickImportView: View {
         guard let first = urls.first, let data = try? Data(contentsOf: first) else { return }
         exportItems = urls
         let documentJSON = try? JSONEncoder().encode(document)
+        let sourceData = ArtworkImageCacheService.makeJPEG(from: sourceImage, maxDimension: 2560, compressionQuality: 0.85)
         let record = ArtworkRecord(
             title: exifMetadata.cameraDisplayString.isEmpty ? "快速導出" : exifMetadata.cameraDisplayString,
             storagePolicy: .fullImage,
             thumbnailData: data,
+            previewImageData: data,
             exportedImageData: data,
+            sourceImageData: sourceData,
             documentJSON: documentJSON.flatMap { String(data: $0, encoding: .utf8) },
-            diskSizeBytes: Int64(data.count)
+            diskSizeBytes: Int64(data.count + (sourceData?.count ?? 0))
         )
         modelContext.insert(record)
         showingShareSheet = true
