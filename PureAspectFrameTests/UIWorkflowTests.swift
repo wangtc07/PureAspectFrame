@@ -864,6 +864,36 @@ struct UIWorkflowTests {
         #expect(ArtworkDetailPreviewView.shouldDismissOnEnded(dragY: 20, predictedDy: 95) == true)
     }
 
+    @Test func testArtworkDetailPreviewTargetTransformCalculation() {
+        let viewport = CGSize(width: 390, height: 844)
+        let imageSize = CGSize(width: 3000, height: 4000)
+        let targetRect = CGRect(x: 10, y: 200, width: 120, height: 120)
+
+        // 1. 計算縮回網格卡片之目標變換（座標與等比縮放）
+        let transform = ArtworkDetailPreviewView.calculateTargetTransform(
+            targetRect: targetRect,
+            imageSize: imageSize,
+            viewportSize: viewport
+        )
+
+        // 目標中心相對螢幕中心之位移
+        // targetRect.midX = 70, viewport.midX = 195 -> offset.width = -125
+        #expect(transform.offset.width == -125)
+        // targetRect.midY = 260, viewport.midY = 422 -> offset.height = -162
+        #expect(transform.offset.height == -162)
+
+        // 縮放比例：原圖 fittedHeight 在螢幕為 520 (390 * 4/3)，縮入 120 高度卡片 -> 120 / 520 ~ 0.23077
+        #expect(transform.scale > 0.22 && transform.scale < 0.24)
+
+        // 2. 當 targetRect 為空（不在可視範圍內）時之安全降級
+        let fallback = ArtworkDetailPreviewView.calculateTargetTransform(
+            targetRect: nil,
+            imageSize: imageSize,
+            viewportSize: viewport
+        )
+        #expect(fallback.scale == 0.54)
+    }
+
     // MARK: - 快速導入與導出 (Quick Import / Quick Export) 規格測試
     @Test func testQuickImportInitialStateIsOriginalPhoto() {
         // 初始狀態：不套用任何預設，首項為原圖

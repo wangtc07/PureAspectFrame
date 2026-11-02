@@ -56,14 +56,27 @@ public struct ArtworkDetailPreviewView: View {
     @State private var editingSession: EditSession? = nil
     @State private var isPreparingEdit: Bool = false
 
+    /// 首頁網格卡片在螢幕上的位置（用於下滑返回時等比縮小飛回原位）
+    public var cardFrames: [UUID: CGRect] = [:]
+
+    /// 視圖實際尺寸（由 GeometryReader 動態更新）
+    @State private var currentViewportSize: CGSize = .zero
+
+    /// 關閉動畫時的目標變換狀態（等比縮回首頁卡片）
+    @State private var dismissAnimScale: CGFloat = 1.0
+    @State private var dismissAnimOffset: CGSize = .zero
+    @State private var dismissAnimCornerRadius: CGFloat = 0.0
+
     public init(
         record: ArtworkRecord,
+        cardFrames: [UUID: CGRect] = [:],
         onDismiss: (() -> Void)? = nil,
         onReEdit: ((ArtworkRecord, UIImage?) -> Void)? = nil,
         onDelete: ((ArtworkRecord) -> Void)? = nil
     ) {
         self.initialArtworkID = record.id
         self._currentArtworkID = State(initialValue: record.id)
+        self.cardFrames = cardFrames
         self.onDismiss = onDismiss
         self.onReEdit = onReEdit
         self.onDelete = onDelete
@@ -104,6 +117,43 @@ public struct ArtworkDetailPreviewView: View {
         return dragY > 45 || predictedDy > 90
     }
 
+    // MARK: - 縮回首頁卡片目標變換計算
+    public struct TargetTransform: Equatable, Sendable {
+        public let scale: CGFloat
+        public let offset: CGSize
+
+        public init(scale: CGFloat, offset: CGSize) {
+            self.scale = scale
+            self.offset = offset
+        }
+    }
+
+    public static func calculateTargetTransform(
+        targetRect: CGRect?,
+        imageSize: CGSize,
+        viewportSize: CGSize
+    ) -> TargetTransform {
+        guard let targetRect = targetRect,
+              targetRect.width > 0, targetRect.height > 0,
+              imageSize.width > 0, imageSize.height > 0,
+              viewportSize.width > 0, viewportSize.height > 0
+        else {
+            return TargetTransform(
+                scale: 0.54,
+                offset: CGSize(width: 0, height: viewportSize.height * 0.35)
+            )
+        }
+
+        let fitScale = min(viewportSize.width / imageSize.width, viewportSize.height / imageSize.height)
+        let thumbFitScale = min(targetRect.width / imageSize.width, targetRect.height / imageSize.height)
+        let scale = thumbFitScale / max(1e-6, fitScale)
+        let offset = CGSize(
+            width: targetRect.midX - viewportSize.width / 2,
+            height: targetRect.midY - viewportSize.height / 2
+        )
+        return TargetTransform(scale: scale, offset: offset)
+    }
+
     /// 黑色背景不透明度（隨手指下滑距離平滑淡出，關閉時平滑淡出至 0）
     private var backdropOpacity: Double {
         if isDismissing {
@@ -131,6 +181,12 @@ public struct ArtworkDetailPreviewView: View {
                 // 1. 中央核心圖片檢視區（支援雙指縮放、雙擊放大、拖曳平移、下滑跟手返回）
                 GeometryReader { proxy in
                     mainPhotoViewer(record: activeRecord, size: proxy.size)
+                        .onAppear {
+                            currentViewportSize = proxy.size
+                        }
+                        .onChange(of: proxy.size) { _, newSize in
+                            currentViewportSize = newSize
+                        }
                 }
 
                 // 2. 頂部與底部懸浮控制列（常駐視圖樹，透過 opacity/offset 切換，下滑時淡出）
@@ -471,10 +527,20 @@ public struct ArtworkDetailPreviewView: View {
     private func singlePhotoView(record: ArtworkRecord, size: CGSize, isCurrent: Bool) -> some View {
         ZStack {
             if let image = loadUIImage(for: record) {
+                let targetTransform = Self.calculateTargetTransform(
+                    targetRect: cardFrames[record.id],
+                    imageSize: image.size,
+                    viewportSize: size
+                )
+
                 let effectiveScale: CGFloat = {
                     guard isCurrent else { return 1.0 }
-                    if isDraggingDownToDismiss || isDismissing {
-                        return interactiveDismissDragScale
+                    if isDismissing {
+                        return dismissAnimScale
+                    }
+                    if isDraggingDownToDismiss {
+                        let dragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
+                        return 1.0 - dragProgress * max(0.18, (1.0 - targetTransform.scale) * 0.65)
                     }
                     if isImageZoomed {
                         return zoomScale * activePinchScale
@@ -484,8 +550,15 @@ public struct ArtworkDetailPreviewView: View {
 
                 let effectiveOffset: CGSize = {
                     guard isCurrent else { return .zero }
-                    if isDraggingDownToDismiss || isDismissing {
-                        return dismissDragOffset
+                    if isDismissing {
+                        return dismissAnimOffset
+                    }
+                    if isDraggingDownToDismiss {
+                        let dragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
+                        return CGSize(
+                            width: dismissDragOffset.width + dragProgress * (targetTransform.offset.width * 0.18),
+                            height: dismissDragOffset.height
+                        )
                     }
                     if isImageZoomed {
                         return CGSize(
@@ -496,9 +569,22 @@ public struct ArtworkDetailPreviewView: View {
                     return .zero
                 }()
 
+                let effectiveCornerRadius: CGFloat = {
+                    guard isCurrent else { return 0 }
+                    if isDismissing {
+                        return dismissAnimCornerRadius
+                    }
+                    if isDraggingDownToDismiss {
+                        let dragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
+                        return dragProgress * 8.0
+                    }
+                    return 0
+                }()
+
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: effectiveCornerRadius, style: .continuous))
                     .scaleEffect(effectiveScale)
                     .offset(effectiveOffset)
                     .opacity(!isCurrent && (isDraggingDownToDismiss || isDismissing) ? 0.0 : 1.0)
@@ -677,27 +763,63 @@ public struct ArtworkDetailPreviewView: View {
         }
     }
 
-    private func performAnimatedDismiss() {
-        guard !isDismissing else { return }
-        withAnimation(.easeOut(duration: 0.22)) {
-            isDismissing = true
-            isDraggingDownToDismiss = true
-            dismissDragOffset = CGSize(
-                width: dismissDragOffset.width,
-                height: max(160, dismissDragOffset.height + 140)
+    private func currentTargetTransform() -> TargetTransform {
+        let vpSize = currentViewportSize.width > 0 ? currentViewportSize : CGSize(width: 393, height: 852)
+        guard let record = currentRecord else {
+            return TargetTransform(
+                scale: 0.54,
+                offset: CGSize(width: 0, height: vpSize.height * 0.35)
             )
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.21) {
+        let targetRect = cardFrames[record.id]
+        let imgSize = loadUIImage(for: record)?.size ?? CGSize(width: 1000, height: 1000)
+        return Self.calculateTargetTransform(
+            targetRect: targetRect,
+            imageSize: imgSize,
+            viewportSize: vpSize
+        )
+    }
+
+    private func performAnimatedDismiss() {
+        guard !isDismissing else { return }
+        let target = currentTargetTransform()
+        
+        let currentDragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
+        dismissAnimScale = 1.0 - currentDragProgress * max(0.18, (1.0 - target.scale) * 0.65)
+        dismissAnimOffset = CGSize(
+            width: dismissDragOffset.width + currentDragProgress * (target.offset.width * 0.18),
+            height: dismissDragOffset.height
+        )
+        dismissAnimCornerRadius = currentDragProgress * 8.0
+
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            isDismissing = true
+            isDraggingDownToDismiss = true
+            dismissAnimScale = target.scale
+            dismissAnimOffset = target.offset
+            dismissAnimCornerRadius = 8.0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
             performDismiss()
         }
     }
 
     private func performBackDismiss() {
         guard !isDismissing else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
+        let target = currentTargetTransform()
+        
+        dismissAnimScale = 1.0
+        dismissAnimOffset = .zero
+        dismissAnimCornerRadius = 0.0
+
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             isDismissing = true
+            isDraggingDownToDismiss = true
+            dismissAnimScale = target.scale
+            dismissAnimOffset = target.offset
+            dismissAnimCornerRadius = 8.0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
             performDismiss()
         }
     }

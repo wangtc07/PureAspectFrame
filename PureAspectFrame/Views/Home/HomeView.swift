@@ -55,6 +55,7 @@ public struct HomeView: View {
 
     // 長按拖動多選狀態
     @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var cardGlobalFrames: [UUID: CGRect] = [:]
     @State private var dragInitialTargetState: Bool? = nil
     @State private var dragTouchedIDs: Set<UUID> = []
     @State private var isDragSelecting: Bool = false
@@ -132,10 +133,9 @@ public struct HomeView: View {
             if let record = previewingArtwork {
                 ArtworkDetailPreviewView(
                     record: record,
+                    cardFrames: cardGlobalFrames,
                     onDismiss: {
-                        withAnimation(.easeOut(duration: 0.22)) {
-                            previewingArtwork = nil
-                        }
+                        previewingArtwork = nil
                     },
                     onDelete: { targetRecord in
                         deleteSingleArtwork(targetRecord)
@@ -143,7 +143,6 @@ public struct HomeView: View {
                 )
                 .ignoresSafeArea()
                 .zIndex(200)
-                .transition(.opacity)
             }
         }
         .sheet(isPresented: $showingShareSheet) {
@@ -376,6 +375,9 @@ public struct HomeView: View {
             .onPreferenceChange(ArtworkCardFramePreferenceKey.self) { frames in
                 self.cardFrames = frames
             }
+            .onPreferenceChange(ArtworkCardGlobalFramePreferenceKey.self) { frames in
+                self.cardGlobalFrames = frames
+            }
         }
     }
 
@@ -476,10 +478,15 @@ public struct HomeView: View {
         .contentShape(Rectangle())
         .background {
             GeometryReader { cardGeo in
-                Color.clear.preference(
-                    key: ArtworkCardFramePreferenceKey.self,
-                    value: [record.id: cardGeo.frame(in: .named("ArtworksGridCoordinateSpace"))]
-                )
+                Color.clear
+                    .preference(
+                        key: ArtworkCardFramePreferenceKey.self,
+                        value: [record.id: cardGeo.frame(in: .named("ArtworksGridCoordinateSpace"))]
+                    )
+                    .preference(
+                        key: ArtworkCardGlobalFramePreferenceKey.self,
+                        value: [record.id: cardGeo.frame(in: .global)]
+                    )
             }
         }
         .onTapGesture {
@@ -787,6 +794,13 @@ extension HomeView {
 }
 
 private struct ArtworkCardFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct ArtworkCardGlobalFramePreferenceKey: PreferenceKey {
     static var defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
         value.merge(nextValue()) { $1 }
