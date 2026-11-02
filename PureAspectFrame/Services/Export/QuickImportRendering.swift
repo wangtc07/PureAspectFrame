@@ -1,11 +1,165 @@
 import CoreGraphics
 import Foundation
 
-/// 快速導入跟編輯器共用同一套成品畫法，不再另外鋪一層舊畫布。
-enum QuickImportRendering {
-    private static var cachedDefault: FrameDocument?
+/// 快速導入預設項目（原圖、內建預設、或使用者自訂模板）
+public struct QuickImportPresetItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let document: FrameDocument?
+    public let isOriginal: Bool
+    public let template: FrameTemplate?
 
-    static func document(for template: FrameTemplate?) -> FrameDocument {
+    public static let original = QuickImportPresetItem(
+        id: "original",
+        name: "原圖",
+        document: nil,
+        isOriginal: true,
+        template: nil
+    )
+
+    @MainActor
+    public static func defaultPreset() -> QuickImportPresetItem {
+        let doc = QuickImportRendering.document(for: nil)
+        return QuickImportPresetItem(
+            id: "default_4x5",
+            name: "預設 4:5 白邊",
+            document: doc,
+            isOriginal: false,
+            template: nil
+        )
+    }
+
+    @MainActor
+    public static func fromTemplate(_ template: FrameTemplate) -> QuickImportPresetItem {
+        QuickImportPresetItem(
+            id: template.id.uuidString,
+            name: template.name,
+            document: template.document,
+            isOriginal: false,
+            template: template
+        )
+    }
+
+    @MainActor
+    public static func availablePresets(savedTemplates: [FrameTemplate]) -> [QuickImportPresetItem] {
+        var result: [QuickImportPresetItem] = [
+            .original,
+            .defaultPreset()
+        ]
+        for template in savedTemplates {
+            result.append(.fromTemplate(template))
+        }
+        return result
+    }
+
+    public static func == (lhs: QuickImportPresetItem, rhs: QuickImportPresetItem) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+}
+
+/// 快速導入預設項目之導出設定摘要（長按檢視尺寸與噪點等參數）
+public nonisolated enum QuickImportPresetSettings {
+    public struct Summary: Sendable {
+        public let canvasRatioTitle: String
+        public let outputSizeDescription: String
+        public let photoRatioDescription: String
+        public let borderDescription: String
+        public let hasFilmGrain: Bool
+        public let filmGrainDescription: String
+        public let splitDescription: String
+    }
+
+    @MainActor
+    public static func summary(for item: QuickImportPresetItem) -> Summary {
+        guard let doc = item.document else {
+            return Summary(
+                canvasRatioTitle: "原圖比例",
+                outputSizeDescription: "原始解析度",
+                photoRatioDescription: "原圖未裁切",
+                borderDescription: "無留白邊框",
+                hasFilmGrain: false,
+                filmGrainDescription: "未啟用噪點",
+                splitDescription: "無切割"
+            )
+        }
+
+        // 畫布比例標題
+        let ratioTitle: String
+        if let template = item.template {
+            ratioTitle = template.canvasRatio.displayTitle
+        } else {
+            ratioTitle = "IG 4:5"
+        }
+
+        // 輸出尺寸描述
+        let outputChoice = doc.output.effectiveSize
+        let outputSizeDesc: String
+        switch outputChoice {
+        case .snsHigh:
+            outputSizeDesc = "社群最佳化 (SNS High)"
+        case .custom(let w):
+            outputSizeDesc = "自訂寬度 \(w)px"
+        case .originalPhoto:
+            outputSizeDesc = "原始相片解析度"
+        }
+
+        // 相片比例
+        let photoRatio = doc.layers.photo.imageRatio
+        let photoDesc = photoRatio.displayName(rotated: doc.layers.photo.ratioRotated)
+
+        // 四邊留白
+        let borderDesc: String
+        if let firstBorder = doc.layers.borders.first {
+            let insets = firstBorder.sizing.convertedToPerSide()
+            let t = String(format: "%.1f", insets.top.value)
+            let b = String(format: "%.1f", insets.bottom.value)
+            let l = String(format: "%.1f", insets.left.value)
+            let r = String(format: "%.1f", insets.right.value)
+            borderDesc = "上 \(t)% · 下 \(b)% · 左 \(l)% · 右 \(r)%"
+        } else {
+            borderDesc = "無留白邊框"
+        }
+
+        // 膠片噪點
+        let grain = doc.output.effectiveFilmGrain
+        let hasGrain = grain.isOn && grain.strength > 0.5
+        let grainDesc: String
+        if hasGrain {
+            grainDesc = "強度 \(Int(grain.strength))% · 暗部 \(Int(grain.shadow))% · 亮部 \(Int(grain.highlight))%"
+        } else {
+            grainDesc = "未啟用噪點"
+        }
+
+        // 左右切割
+        let splitDesc: String
+        if let split = doc.layers.split, split.count > 1 {
+            splitDesc = "\(split.count) 張切片"
+        } else {
+            splitDesc = "無切割"
+        }
+
+        return Summary(
+            canvasRatioTitle: ratioTitle,
+            outputSizeDescription: outputSizeDesc,
+            photoRatioDescription: photoDesc,
+            borderDescription: borderDesc,
+            hasFilmGrain: hasGrain,
+            filmGrainDescription: grainDesc,
+            splitDescription: splitDesc
+        )
+    }
+}
+
+/// 快速導入跟編輯器共用同一套成品畫法，支援雙階段漸進式渲染與極速幾何小縮圖。
+public nonisolated enum QuickImportRendering {
+    nonisolated(unsafe) private static var cachedDefault: FrameDocument?
+
+    @MainActor
+    public static func document(for template: FrameTemplate?) -> FrameDocument {
         if let template {
             return template.document
         }
@@ -25,7 +179,62 @@ enum QuickImportRendering {
         return made
     }
 
-    static func slices(document: FrameDocument, photo: CGImage, exif: ExifMetadata?) -> [CGImage] {
+    /// 快速切片預覽（僅渲染幾何裁切與白框／底欄，略過耗時的膠片噪點計算，保證秒開秒換）
+    public static func fastSlices(document: FrameDocument, photo: CGImage, exif: ExifMetadata?) -> [CGImage] {
+        let size = CGSize(width: photo.width, height: photo.height)
+        let scene = FrameScene(
+            document: document,
+            photoPixelSize: size,
+            crop: .identity,
+            pixels: PhotoFinish.pixels(document: document, photoPixelSize: size),
+            exif: exif
+        )
+        return ImageRendererService.renderSlices(scene: scene, photo: photo, scale: 1.0, drawGuides: false, finishedPhoto: nil)
+    }
+
+    /// 完整成品切片（包含膠片顆粒計算）
+    public static func slices(document: FrameDocument, photo: CGImage, exif: ExifMetadata?) -> [CGImage] {
         PhotoFinish.slices(document: document, photo: photo, crop: .identity, exif: exif)
+    }
+
+    /// 產生用於下方膠卷列的極速幾何小縮圖（長邊限制 160px，~1ms 渲染完畢）
+    public static func thumbnail(
+        for item: QuickImportPresetItem,
+        photo: CGImage,
+        exif: ExifMetadata?,
+        maxDimension: CGFloat = 160
+    ) -> CGImage? {
+        if item.isOriginal {
+            let width = CGFloat(photo.width)
+            let height = CGFloat(photo.height)
+            guard width > 0, height > 0 else { return nil }
+            let scale = min(1.0, maxDimension / max(width, height))
+            let targetW = max(1, Int((width * scale).rounded()))
+            let targetH = max(1, Int((height * scale).rounded()))
+            let space = photo.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            guard let ctx = CGContext(
+                data: nil,
+                width: targetW,
+                height: targetH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .medium
+            ctx.draw(photo, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            return ctx.makeImage()
+        }
+
+        guard let doc = item.document else { return nil }
+        let size = CGSize(width: photo.width, height: photo.height)
+        let scene = FrameScene(
+            document: doc,
+            photoPixelSize: size,
+            crop: .identity,
+            pixels: .longEdge(Int(maxDimension)),
+            exif: exif
+        )
+        return ImageRendererService.render(scene: scene, photo: photo, scale: 1.0, drawGuides: false, finishedPhoto: nil)
     }
 }

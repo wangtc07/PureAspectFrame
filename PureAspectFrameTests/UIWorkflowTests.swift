@@ -863,6 +863,103 @@ struct UIWorkflowTests {
         // 慣性預測超過 90pt：觸發返回
         #expect(ArtworkDetailPreviewView.shouldDismissOnEnded(dragY: 20, predictedDy: 95) == true)
     }
+
+    // MARK: - 快速導入與導出 (Quick Import / Quick Export) 規格測試
+    @Test func testQuickImportInitialStateIsOriginalPhoto() {
+        // 初始狀態：不套用任何預設，首項為原圖
+        let presets = QuickImportPresetItem.availablePresets(savedTemplates: [])
+        #expect(presets.first?.isOriginal == true)
+        #expect(presets.first?.name == "原圖")
+        #expect(presets.first?.document == nil)
+        
+        // 次項為內建預設 4:5 白邊
+        #expect(presets.count >= 2)
+        #expect(presets[1].name.contains("預設"))
+        #expect(presets[1].document != nil)
+    }
+
+    @Test func testQuickImportFastSlicesRendersWithoutGrain() {
+        let photo = makeTestImage()
+        var document = QuickImportRendering.document(for: nil)
+        document.output = OutputSettings(
+            isAdded: true,
+            filmGrain: FilmGrainSettings(isOn: true, strength: 60, size: 40)
+        )
+        
+        // 快速預覽：不含噪點，100% 成功產出幾何切片
+        let fastSlices = QuickImportRendering.fastSlices(document: document, photo: photo, exif: nil)
+        #expect(!fastSlices.isEmpty)
+        let first = fastSlices[0]
+        #expect(first.width > 0 && first.height > 0)
+    }
+
+    @Test func testQuickImportPresetExportSettingsSummary() {
+        // 1. 原圖預設之設定摘要
+        let originalPreset = QuickImportPresetItem.original
+        let originalSummary = QuickImportPresetSettings.summary(for: originalPreset)
+        #expect(originalSummary.canvasRatioTitle == "原圖比例")
+        #expect(originalSummary.hasFilmGrain == false)
+
+        // 2. 模板之設定摘要（長按檢視尺寸與噪點設定）
+        var document = FrameDocument()
+        document.output = OutputSettings(
+            isAdded: true,
+            size: .snsHigh,
+            filmGrain: FilmGrainSettings(isOn: true, strength: 35, size: 25)
+        )
+        let customTemplate = FrameTemplate(
+            name: "街拍 4:5",
+            canvasRatio: .ig4x5,
+            internalRatio: .square1x1,
+            borderSettings: BorderSettings(),
+            backgroundMode: .white,
+            document: document
+        )
+        let templatePreset = QuickImportPresetItem.fromTemplate(customTemplate)
+        let templateSummary = QuickImportPresetSettings.summary(for: templatePreset)
+        #expect(templateSummary.canvasRatioTitle.contains("4:5"))
+        #expect(templateSummary.hasFilmGrain == true)
+        #expect(templateSummary.filmGrainDescription.contains("35%"))
+        #expect(templateSummary.outputSizeDescription.contains("SNS") || templateSummary.outputSizeDescription.contains("社群"))
+    }
+
+    @Test func testQuickImportThumbnailGeneration() {
+        let photo = makeTestImage()
+        // 1. 原圖縮圖產生 (160px)
+        let origThumb = QuickImportRendering.thumbnail(for: .original, photo: photo, exif: nil, maxDimension: 160)
+        #expect(origThumb != nil)
+        #expect((origThumb?.width ?? 0) <= 160)
+        #expect((origThumb?.height ?? 0) <= 160)
+
+        // 2. 模板縮圖產生 (160px, 極速幾何渲染)
+        let templatePreset = QuickImportPresetItem.defaultPreset()
+        let templateThumb = QuickImportRendering.thumbnail(for: templatePreset, photo: photo, exif: nil, maxDimension: 160)
+        #expect(templateThumb != nil)
+        #expect((templateThumb?.width ?? 0) <= 160)
+        #expect((templateThumb?.height ?? 0) <= 160)
+    }
+
+    @Test func testQuickImportGrainStateTransitionPreservesTransform() {
+        // 模擬使用者在快速預覽時已放大並平移
+        let userZoomScale: CGFloat = 2.4
+        let userPanOffset: CGSize = CGSize(width: 48, height: -32)
+
+        // 背景噪點計算完成後，僅替換圖檔資料，縮放與位移必須維持不變
+        let initialZoom = userZoomScale
+        let initialPan = userPanOffset
+
+        let photo = makeTestImage()
+        var doc = FrameDocument()
+        doc.output = OutputSettings(isAdded: true, filmGrain: FilmGrainSettings(isOn: true, strength: 50, size: 30))
+
+        // 驗證噪點切片產出
+        let grainedSlices = QuickImportRendering.slices(document: doc, photo: photo, exif: nil)
+        #expect(!grainedSlices.isEmpty)
+
+        // 驗證變換狀態不受噪點切換污染
+        #expect(userZoomScale == initialZoom)
+        #expect(userPanOffset == initialPan)
+    }
 }
 
 

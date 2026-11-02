@@ -15,6 +15,10 @@ public enum CanvasRatio: String, CaseIterable, Identifiable, Codable, Sendable {
     
     public var id: String { rawValue }
     
+    public var displayTitle: String {
+        displayName(isLandscape: false)
+    }
+    
     /// 依橫直式切換動態顯示標題
     public func displayName(isLandscape: Bool) -> String {
         switch self {
