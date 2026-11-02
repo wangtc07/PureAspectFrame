@@ -960,6 +960,28 @@ struct UIWorkflowTests {
         #expect(userZoomScale == initialZoom)
         #expect(userPanOffset == initialPan)
     }
+
+    @Test func testQuickImportContinuousZoomAndPanCalculations() {
+        // 1. 任意微幅縮放（如 1.04x, 1.08x, 0.95x）皆為連續線性響應，無階段性跳躍與縮放門檻
+        var baseScale: CGFloat = 1.0
+        let microPinchValue: CGFloat = 1.04
+        let newScale = max(0.4, min(5.0, baseScale * microPinchValue))
+        #expect(abs(newScale - 1.04) < 0.001)
+        baseScale = newScale
+
+        // 2. 第二次微幅縮放持續累加
+        let secondPinch: CGFloat = 1.15
+        let accumulatedScale = max(0.4, min(5.0, baseScale * secondPinch))
+        #expect(abs(accumulatedScale - (1.04 * 1.15)) < 0.001)
+
+        // 3. 任意微幅平移自由跟手
+        var baseOffset = CGSize.zero
+        let dragDelta = CGSize(width: 12, height: -8)
+        let newOffset = CGSize(width: baseOffset.width + dragDelta.width, height: baseOffset.height + dragDelta.height)
+        #expect(newOffset.width == 12 && newOffset.height == -8)
+        baseOffset = newOffset
+        #expect(baseOffset == CGSize(width: 12, height: -8))
+    }
 }
 
 

@@ -21,11 +21,11 @@ public struct QuickImportView: View {
     // 下方膠卷小縮圖快取 (preset.id -> CGImage)
     @State private var thumbnailCache: [String: CGImage] = [:]
     
-    // 主預覽自由縮放與拖曳平移手勢狀態
-    @State private var zoomScale: CGFloat = 1.0
-    @State private var activePinchScale: CGFloat = 1.0
-    @State private var zoomPanOffset: CGSize = .zero
-    @State private var activeZoomPanDelta: CGSize = .zero
+    // 主預覽自由縮放與拖曳手勢狀態（對齊編輯器 CanvasStageView：平滑無段差、微幅捏合即時反饋、自由拖曳移動）
+    @State private var stageZoomScale: CGFloat = 1.0
+    @State private var stageBaseScale: CGFloat = 1.0
+    @State private var stageZoomOffset: CGSize = .zero
+    @State private var stageBaseOffset: CGSize = .zero
     
     // 導出與進階微調面板狀態
     @State private var showingFullEditor: Bool = false
@@ -46,8 +46,8 @@ public struct QuickImportView: View {
     }
     
     /// 當前是否處於放大狀態
-    private var isImageZoomed: Bool {
-        (zoomScale * activePinchScale) > 1.02
+    private var isStageZoomed: Bool {
+        stageZoomScale > 1.02 || stageZoomScale < 0.98 || stageZoomOffset != .zero
     }
     
     /// 可用預設項目清單（首項為原圖，次項為預設 4:5，後續為使用者自訂模板）
@@ -137,52 +137,37 @@ public struct QuickImportView: View {
         }
     }
     
-    // MARK: - 主預覽舞台（自由縮放與拖曳手勢）
+    // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
     private var mainPreviewStage: some View {
         GeometryReader { geo in
             ZStack {
-                // 背景透明點擊區，雙擊還原/放大
+                // 背景透明點擊區，支援雙擊重設/放大與全域拖曳縮放手勢
                 Color.clear
                     .contentShape(Rectangle())
+                    .gesture(stageZoomGesture)
                     .onTapGesture(count: 2) {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            if isImageZoomed {
-                                zoomScale = 1.0
-                                activePinchScale = 1.0
-                                zoomPanOffset = .zero
-                                activeZoomPanDelta = .zero
-                            } else {
-                                zoomScale = 2.5
-                                activePinchScale = 1.0
-                            }
-                        }
+                        resetStageZoom()
                     }
                 
                 if previewImages.isEmpty {
                     ProgressView()
                 } else {
-                    let effectiveScale = zoomScale * activePinchScale
-                    let effectiveOffset = CGSize(
-                        width: zoomPanOffset.width + activeZoomPanDelta.width,
-                        height: zoomPanOffset.height + activeZoomPanDelta.height
-                    )
-                    
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(Array(previewImages.enumerated()), id: \.offset) { _, image in
-                                Image(decorative: image, scale: 1)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
-                            }
+                    HStack(spacing: 12) {
+                        ForEach(Array(previewImages.enumerated()), id: \.offset) { _, image in
+                            Image(decorative: image, scale: 1)
+                                .resizable()
+                                .scaledToFit()
+                                .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
                         }
-                        .padding(16)
-                        .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                     }
-                    .scaleEffect(effectiveScale)
-                    .offset(effectiveOffset)
-                    .gesture(magnifyGesture())
-                    .simultaneousGesture(dragGesture())
+                    .padding(16)
+                    .frame(maxWidth: max(10, geo.size.width - 32), maxHeight: max(10, geo.size.height - 32))
+                    .scaleEffect(stageZoomScale, anchor: .center)
+                    .offset(stageZoomOffset)
+                    .simultaneousGesture(stageZoomGesture)
+                    .onTapGesture(count: 2) {
+                        resetStageZoom()
+                    }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -190,47 +175,42 @@ public struct QuickImportView: View {
         }
     }
     
-    // MARK: - 縮放與拖曳手勢
-    private func magnifyGesture() -> some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                activePinchScale = max(0.8, min(4.5, value.magnification))
-            }
-            .onEnded { value in
-                let rawFinal = zoomScale * value.magnification
-                if rawFinal <= 1.05 {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        zoomScale = 1.0
-                        activePinchScale = 1.0
-                        zoomPanOffset = .zero
-                        activeZoomPanDelta = .zero
-                    }
-                } else {
-                    let finalScale = min(4.0, rawFinal)
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        zoomScale = finalScale
-                        activePinchScale = 1.0
-                    }
+    // MARK: - 整體預覽縮放與拖曳手勢（對齊編輯時 CanvasStageView 手感）
+    private var stageZoomGesture: some Gesture {
+        SimultaneousGesture(
+            MagnificationGesture()
+                .onChanged { val in
+                    let newScale = stageBaseScale * val
+                    stageZoomScale = max(0.4, min(5.0, newScale))
                 }
-            }
+                .onEnded { _ in
+                    stageBaseScale = stageZoomScale
+                },
+            DragGesture(minimumDistance: 1)
+                .onChanged { val in
+                    stageZoomOffset = CGSize(
+                        width: stageBaseOffset.width + val.translation.width,
+                        height: stageBaseOffset.height + val.translation.height
+                    )
+                }
+                .onEnded { _ in
+                    stageBaseOffset = stageZoomOffset
+                }
+        )
     }
     
-    private func dragGesture() -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .local)
-            .onChanged { value in
-                if isImageZoomed {
-                    activeZoomPanDelta = value.translation
-                }
+    private func resetStageZoom() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            if stageZoomScale != 1.0 || stageZoomOffset != .zero {
+                stageZoomScale = 1.0
+                stageBaseScale = 1.0
+                stageZoomOffset = .zero
+                stageBaseOffset = .zero
+            } else {
+                stageZoomScale = 2.0
+                stageBaseScale = 2.0
             }
-            .onEnded { value in
-                if isImageZoomed {
-                    zoomPanOffset = CGSize(
-                        width: zoomPanOffset.width + value.translation.width,
-                        height: zoomPanOffset.height + value.translation.height
-                    )
-                    activeZoomPanDelta = .zero
-                }
-            }
+        }
     }
     
     // MARK: - 下方膠卷滾動列 (Filmstrip Bar)
@@ -328,10 +308,10 @@ public struct QuickImportView: View {
         
         // 切換預設時還原主預覽縮放位置
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            zoomScale = 1.0
-            activePinchScale = 1.0
-            zoomPanOffset = .zero
-            activeZoomPanDelta = .zero
+            stageZoomScale = 1.0
+            stageBaseScale = 1.0
+            stageZoomOffset = .zero
+            stageBaseOffset = .zero
         }
         
         if preset.isOriginal {
@@ -365,7 +345,7 @@ public struct QuickImportView: View {
                 
                 if !Task.isCancelled {
                     await MainActor.run {
-                        // 僅更新影像，嚴格保留使用者當前縮放與平移位置 (zoomScale & zoomPanOffset)
+                        // 僅更新影像，嚴格保留使用者當前縮放與平移位置 (stageZoomScale & stageZoomOffset)
                         self.previewImages = grainedSlices
                         self.isCalculatingGrain = false
                     }
