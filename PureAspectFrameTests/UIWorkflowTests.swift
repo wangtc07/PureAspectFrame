@@ -982,6 +982,17 @@ struct UIWorkflowTests {
         baseOffset = newOffset
         #expect(baseOffset == CGSize(width: 12, height: -8))
     }
+
+    @Test func testQuickImportOriginalStageColorMatchesOtherPresets() {
+        // 原圖預設之舞台底色必須與白底模板相同，為高對比深灰舞台底色 (stageDarkColor)
+        let originalColor = QuickImportView.stageColor(for: .original)
+        let defaultTemplatePreset = QuickImportPresetItem.defaultPreset()
+        let defaultPresetColor = QuickImportView.stageColor(for: defaultTemplatePreset)
+
+        #expect(originalColor == BackgroundMode.stageDarkColor)
+        #expect(defaultPresetColor == BackgroundMode.stageDarkColor)
+        #expect(originalColor == defaultPresetColor)
+    }
 }
 
 

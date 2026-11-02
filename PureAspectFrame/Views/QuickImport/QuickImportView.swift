@@ -357,13 +357,17 @@ public struct QuickImportView: View {
     }
     
     // MARK: - 舞台反差底色
-    private var stageColor: Color {
-        guard let doc = selectedPresetItem.document else {
-            return BackgroundMode.stageLightColor
+    public static func stageColor(for item: QuickImportPresetItem) -> Color {
+        guard let doc = item.document else {
+            return BackgroundMode.stageDarkColor
         }
         let color = doc.background.color
         let luminance = color.red * 0.299 + color.green * 0.587 + color.blue * 0.114
         return luminance > 0.6 ? BackgroundMode.stageDarkColor : BackgroundMode.stageLightColor
+    }
+    
+    private var stageColor: Color {
+        Self.stageColor(for: selectedPresetItem)
     }
     
     // MARK: - 快速導出動作 (Quick Export)
