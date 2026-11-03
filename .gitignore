@@ -54,3 +54,5 @@ docs/ref/
 # Test data / fixtures
 TestData/
 
+ref/grain_bench/bench_*
+ref/grain_bench/out/
