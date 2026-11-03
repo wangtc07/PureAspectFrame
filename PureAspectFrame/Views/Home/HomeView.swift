@@ -237,7 +237,11 @@ public struct HomeView: View {
                 selectedPhotoItem = nil
             }
         }
+        .onOpenURL { url in
+            handleIncomingURL(url)
+        }
         .onAppear {
+            checkPendingShareHandoff()
             if loadedCGImage == nil {
                 loadedCGImage = DemoImageProvider.makeDemoImage()
                 loadedExif = DemoImageProvider.demoExif
@@ -654,6 +658,39 @@ public struct HomeView: View {
         }
         // ChromeGlassGroup morphs this flag. withAnimation would also scale the checkmark.
         isSelectMode = false
+    }
+    
+    // MARK: - 相簿分享導入處理 (Share Extension Handoff)
+    private func checkPendingShareHandoff() {
+        guard ShareHandoffStore.shared.hasPendingPayload else { return }
+        loadPendingSharePhoto()
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        guard ShareHandoffStore.isQuickImportDeepLink(url) else { return }
+        loadPendingSharePhoto()
+    }
+
+    private func loadPendingSharePhoto() {
+        guard let payload = ShareHandoffStore.shared.consumePendingPayload() else {
+            if loadedCGImage != nil {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    activeSheet = .quickImport
+                }
+            }
+            return
+        }
+
+        #if canImport(UIKit)
+        if let uiImg = UIImage(data: payload.imageData), let cgImg = uiImg.cgImage {
+            self.loadedCGImage = cgImg
+            self.loadedExif = payload.exif ?? ExifParserService.parse(imageData: payload.imageData)
+            self.loadedAssetLocalIdentifier = nil
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                self.activeSheet = .quickImport
+            }
+        }
+        #endif
     }
     
     // MARK: - 歷史作品縮圖自動補齊修復 (Lazy Backfill)
