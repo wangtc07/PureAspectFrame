@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 import PhotosUI
@@ -843,3 +844,4 @@ private struct ArtworkCardGlobalFramePreferenceKey: PreferenceKey {
         value.merge(nextValue()) { $1 }
     }
 }
+#endif

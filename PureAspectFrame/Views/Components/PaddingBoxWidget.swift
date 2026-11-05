@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 連結組的視覺識別（A = 藍、B = 橘）
@@ -160,3 +161,5 @@ public struct PaddingBoxWidget: View {
         .accessibilityLabel("\(edge.rawValue)邊界尺標\(groupName)")
     }
 }
+
+#endif

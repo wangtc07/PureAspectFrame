@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -426,3 +427,5 @@ public struct QuickImportView: View {
         showingShareSheet = true
     }
 }
+
+#endif

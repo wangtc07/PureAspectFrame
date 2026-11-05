@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -1025,4 +1026,6 @@ final class BrickTouchView: UIView {
         coordinator?.handleTap(tap)
     }
 }
+#endif
+
 #endif

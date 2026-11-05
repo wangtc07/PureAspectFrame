@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -25,3 +26,4 @@ struct MyApp: App {
         .modelContainer(sharedModelContainer)
     }
 }
+#endif

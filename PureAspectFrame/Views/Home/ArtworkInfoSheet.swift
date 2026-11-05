@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -186,3 +187,5 @@ public struct ArtworkInfoSheet: View {
         return String(format: "%.1f MB", mb)
     }
 }
+
+#endif

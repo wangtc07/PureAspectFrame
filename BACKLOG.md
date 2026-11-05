@@ -65,4 +65,7 @@ PureAspectFrame 開發任務清單
     ├── [x] 7.4 底部膠卷滾動條 (Filmstrip Scrubber)：縮圖滾動條切換相片、左下圓形導出、中央膠囊 (愛心 + 資訊)、右下圓形刪除
     ├── [x] 7.5 作品詳細資訊面板 (ArtworkInfoSheet)：完整展示相機鏡頭參數、拍攝日期、佔用空間、儲存模式與導出排版設定 (比例、留白距離、相片圓角、背景模式、底欄標籤、膠片顆粒、切割切片)
     └── [x] 7.6 支援全螢幕預覽下滑跟手等比縮小飛回首頁卡片原位手勢（100% 對齊 iOS 系統相簿手勢互動，支援動態透出底層首頁，消除變淡消失）
+
+└── [x] Phase 8: 原生 macOS 桌面架構與多 Target 支援 (Native macOS Target & UX)
+    └── [x] 8.1 實作專屬 macOS Target (PureAspectFrameMac) 與 Scheme：建立跨平台型別相容層 (PlatformKit)、共用核心 Models/Services/ViewModels，並實作原生 Mac 桌面視圖 (NavigationSplitView 側邊欄、相片拖拉匯入與空間統計)
 ```

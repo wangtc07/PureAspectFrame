@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 extension SNSPlatform: Identifiable {
@@ -1139,3 +1140,5 @@ public struct SNSPreviewView: View {
         }
     }
 }
+
+#endif

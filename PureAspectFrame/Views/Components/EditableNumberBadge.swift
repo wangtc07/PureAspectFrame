@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 支援直接點選/雙擊輸入數值與滑動滾輪式直調的標籤框
@@ -139,3 +140,5 @@ public struct EditableNumberBadge: View {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -210,3 +211,4 @@ private struct ColorPickerTestContainer: View {
 #Preview {
     ContentView()
 }
+#endif

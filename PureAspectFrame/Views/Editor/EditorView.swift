@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -600,3 +601,4 @@ public struct EditorView: View {
         .presentationDetents([.medium, .large])
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 支援 HSB、RGB 與 Hex 雙向連動之色彩選擇器
@@ -591,3 +592,5 @@ public struct SliderDirectValueInput: View {
         }
     }
 }
+
+#endif

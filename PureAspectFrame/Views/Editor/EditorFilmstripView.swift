@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct EditorFilmstripView: View {
@@ -46,3 +47,5 @@ public struct EditorFilmstripView: View {
         }
     }
 }
+
+#endif

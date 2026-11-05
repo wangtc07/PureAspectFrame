@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 圖層面板 (E20)
@@ -178,3 +179,4 @@ public struct EditorLayerSheet: View {
         }
     }
 }
+#endif

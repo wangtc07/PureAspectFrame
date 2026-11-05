@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import PhotosUI
 
@@ -1031,3 +1032,4 @@ public struct SpacerIconBadge: View {
         }
     }
 }
+#endif

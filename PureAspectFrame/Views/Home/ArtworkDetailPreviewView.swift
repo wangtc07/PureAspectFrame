@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 #if canImport(UIKit)
@@ -921,3 +922,4 @@ public struct ArtworkDetailPreviewView: View {
         return ""
     }
 }
+#endif
