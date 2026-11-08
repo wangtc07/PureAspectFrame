@@ -66,6 +66,13 @@ PureAspectFrame 開發任務清單
     ├── [x] 7.5 作品詳細資訊面板 (ArtworkInfoSheet)：完整展示相機鏡頭參數、拍攝日期、佔用空間、儲存模式與導出排版設定 (比例、留白距離、相片圓角、背景模式、底欄標籤、膠片顆粒、切割切片)
     └── [x] 7.6 支援全螢幕預覽下滑跟手等比縮小飛回首頁卡片原位手勢（100% 對齊 iOS 系統相簿手勢互動，支援動態透出底層首頁，消除變淡消失）
 
-└── [x] Phase 8: 原生 macOS 桌面架構與多 Target 支援 (Native macOS Target & UX)
-    └── [x] 8.1 實作專屬 macOS Target (PureAspectFrameMac) 與 Scheme：建立跨平台型別相容層 (PlatformKit)、共用核心 Models/Services/ViewModels，並實作原生 Mac 桌面視圖 (NavigationSplitView 側邊欄、相片拖拉匯入與空間統計)
+└── [ ] Phase 8: 原生 macOS 桌面架構與功能全適配 (Native macOS Desktop Studio & Feature Parity)
+    ├── [x] 8.1 實作專屬 macOS Target (PureAspectFrameMac) 與 Scheme：建立跨平台型別相容層 (PlatformKit)、共用核心 Models/Services/ViewModels，並實作原生 Mac 桌面視圖 (NavigationSplitView 側邊欄、相片拖拉匯入與空間統計)
+    ├── [ ] 8.2 實作桌面端核心畫布工作台 (MacCanvasStageView) 與編輯進出工作流：雙擊卡片或拖入相片開啟工作台、CoreGraphics 即時 Aspect-Fit 渲染舞台、滾輪/手勢自由縮放平移、裁切超出半透明虛線與頂部導覽列
+    ├── [ ] 8.3 實作桌面端右側屬性檢查器【畫布比例】與【四邊留白直調】：外部比例（原圖/IG/小紅書/拍立得三大實體規格/橫直膠囊）、內部裁切與零裁切鎖定、預覽白框距離直點修改、🔗 雙連結群組 (A 藍/B 橘) 與 % / px 雙單位切換
+    ├── [ ] 8.4 實作桌面端屬性檢查器【背景模式】與【相片圓角】：黑/白/自訂 HSB/RGB/Hex 色盤選擇器、毛玻璃背景模糊滑桿與即時背景合成、相片圓角 % / px 直調
+    ├── [ ] 8.5 實作桌面端屬性檢查器【底欄排版與品牌 Logo】：官方相機向量 Logo (Sony/Canon/Nikon/Fuji/Leica/Apple 等)、底欄積木雙向增刪排序、彈性間距 (|←→|)、三段分欄、手動老鏡 Popover 快速選用與文字顏色直調
+    ├── [ ] 8.6 實作桌面端屬性檢查器【橫向左右切割】與【SNS 發佈即時模擬】：2~10 張切片、間隙 px 調校、無間隙 1.0pt 雙層高對比細線、Threads/IG/X 真實貼文動態比例預覽彈窗 (含真實切片間隙與貼文互動模擬)
+    ├── [ ] 8.7 實作桌面端【模板庫管理】與【手動老鏡庫維護】：一鍵儲存/套用模板、老鏡庫增刪改查、常用鏡頭標記收藏
+    └── [ ] 8.8 實作桌面端【高解析度導出】與【全螢幕作品細節檢視】：檔案夾儲存/拖拉導出高解析點陣圖、雙模式存檔策略落盤、ChekiLens 風格日期藥丸大圖檢視與詳細 EXIF 規格抽屜 (ArtworkInfoSheet)
 ```
