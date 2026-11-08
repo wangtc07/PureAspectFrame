@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 /// 成品預覽的位置與縮放。手勢是相對上一次的累加，畫面中心在工具上方的剩餘區域。
@@ -165,7 +164,9 @@ struct OutputPreviewView: View {
                             zoomable(image, container: viewport, viewport: viewport)
                         }
                     }
+                    #if os(iOS)
                     .tabViewStyle(.page)
+                    #endif
                     .frame(width: geo.size.width, height: viewport.height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
@@ -359,5 +360,3 @@ struct OutputPreviewView: View {
         }.value
     }
 }
-
-#endif

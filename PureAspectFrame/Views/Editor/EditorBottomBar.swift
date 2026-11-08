@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 private struct OutputControlsHeightKey: PreferenceKey {
@@ -619,5 +618,3 @@ public struct EditorBottomBar: View {
         }
     }
 }
-
-#endif

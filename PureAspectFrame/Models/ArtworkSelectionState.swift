@@ -1,6 +1,8 @@
 import Foundation
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// 首頁多選狀態模型
@@ -54,19 +56,20 @@ public struct ArtworkSelectionState: Sendable, Equatable {
 
 /// 作品導出輔助工具
 public enum ArtworkExportHelper {
-    #if canImport(UIKit)
-    public static func exportImage(for record: ArtworkRecord) -> UIImage? {
-        if let data = record.exportedImageData, let img = UIImage(data: data) {
+    public static func exportImage(for record: ArtworkRecord) -> PlatformImage? {
+        if let data = record.exportedImageData, let img = PlatformImage(data: data) {
             return img
         }
-        if let thumb = record.thumbnailData, let img = UIImage(data: thumb) {
+        if let preview = record.previewImageData, let img = PlatformImage(data: preview) {
+            return img
+        }
+        if let thumb = record.thumbnailData, let img = PlatformImage(data: thumb) {
             return img
         }
         return nil
     }
     
-    public static func exportImages(for records: [ArtworkRecord]) -> [UIImage] {
+    public static func exportImages(for records: [ArtworkRecord]) -> [PlatformImage] {
         records.compactMap { exportImage(for: $0) }
     }
-    #endif
 }

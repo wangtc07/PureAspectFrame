@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -212,9 +211,15 @@ public struct SettingsView: View {
                     Text("進階")
                 }
             }
+            #if os(iOS)
             .listStyle(.insetGrouped)
+            #else
+            .listStyle(.inset)
+            #endif
             .navigationTitle("設定")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     ConfirmToolbarButton {
@@ -228,14 +233,20 @@ public struct SettingsView: View {
                         Section("老鏡資訊") {
                             TextField("鏡頭名稱 (如 Summicron 35/2)", text: $lensName)
                             TextField("焦距 (mm)", text: $lensFocal)
+                                #if os(iOS)
                                 .keyboardType(.numberPad)
+                                #endif
                             TextField("最大光圈 (如 2.0)", text: $lensAperture)
+                                #if os(iOS)
                                 .keyboardType(.decimalPad)
+                                #endif
                             TextField("品牌 / 卡口 (選填)", text: $lensBrand)
                         }
                     }
                     .navigationTitle("新增手動老鏡")
+                    #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
+                    #endif
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             CloseToolbarButton { showingAddLens = false }
@@ -254,9 +265,13 @@ public struct SettingsView: View {
                     }
                 }
                 .presentationDetents([.medium])
+                #if os(macOS)
+                .frame(minWidth: 380, minHeight: 260)
+                #endif
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
     }
 }
-
-#endif

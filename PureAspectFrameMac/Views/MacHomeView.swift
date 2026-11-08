@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 public enum MacSidebarSection: String, CaseIterable, Identifiable {
     case allArtworks = "所有作品"
+    case favorites = "我的最愛"
     case savedImages = "已存圖"
     case settingsOnly = "僅設定"
     case templates = "模板庫"
@@ -15,12 +16,19 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
     public var icon: String {
         switch self {
         case .allArtworks: return "photo.stack"
+        case .favorites: return "heart.fill"
         case .savedImages: return "photo"
         case .settingsOnly: return "slider.horizontal.3"
         case .templates: return "square.grid.2x2"
         case .lenses: return "camera.aperture"
         }
     }
+}
+
+private struct QuickImportPayload: Identifiable {
+    let id = UUID()
+    var image: CGImage
+    var exif: ExifMetadata
 }
 
 public struct MacHomeView: View {
@@ -30,10 +38,26 @@ public struct MacHomeView: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var selectedSection: MacSidebarSection = .allArtworks
-    @State private var selectedArtworkID: UUID?
+    @State private var activeEditSession: EditSession?
+    @State private var previewingArtwork: ArtworkRecord?
+    @State private var infoArtwork: ArtworkRecord?
+    @State private var quickImportPayload: QuickImportPayload?
+    @State private var showingSettings: Bool = false
+    @State private var showingShareSheet: Bool = false
+    @State private var exportItems: [Any] = []
+
+    // 多選與批次操作狀態
+    @State private var isSelectMode: Bool = false
+    @State private var selectionState = ArtworkSelectionState()
+
+    // 手動老鏡新增表單狀態
+    @State private var showingAddLens: Bool = false
+    @State private var newLensName: String = ""
+    @State private var newLensBrand: String = ""
+    @State private var newLensFocal: String = "50"
+    @State private var newLensAperture: String = "1.4"
+
     @State private var isTargetedForDrop: Bool = false
-    @State private var isImporting: Bool = false
-    @State private var statusMessage: String?
 
     public init() {}
 
@@ -41,6 +65,8 @@ public struct MacHomeView: View {
         switch selectedSection {
         case .allArtworks:
             return artworks
+        case .favorites:
+            return artworks.filter { $0.isFavorite }
         case .savedImages:
             return artworks.filter { $0.storagePolicy == .fullImage }
         case .settingsOnly:
@@ -70,17 +96,64 @@ public struct MacHomeView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    openFilePicker()
+                    openFilePicker(quickImport: true)
+                } label: {
+                    Label("快速導入", systemImage: "bolt.fill")
+                }
+                .help("快速套用預設模板並導出")
+
+                Button {
+                    openFilePicker(quickImport: false)
                 } label: {
                     Label("導入照片", systemImage: "plus")
                 }
+                .help("導入照片並進入畫布工作台")
+
+                if !filteredArtworks.isEmpty && (selectedSection != .templates && selectedSection != .lenses) {
+                    Button {
+                        isSelectMode.toggle()
+                        if !isSelectMode {
+                            selectionState.deselectAll()
+                        }
+                    } label: {
+                        Label(isSelectMode ? "完成選擇" : "批次選擇", systemImage: isSelectMode ? "checkmark.circle.fill" : "checkmark.circle")
+                    }
+                }
 
                 Button {
-                    // 重新整理或設定
+                    showingSettings = true
                 } label: {
                     Label("設定", systemImage: "gearshape")
                 }
             }
+        }
+        .sheet(item: $activeEditSession) { session in
+            EditorView(session: session)
+                .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+        }
+        .sheet(item: $quickImportPayload) { payload in
+            QuickImportView(sourceImage: payload.image, exifMetadata: payload.exif)
+                .frame(minWidth: 860, idealWidth: 980, minHeight: 640, idealHeight: 720)
+        }
+        .sheet(item: $previewingArtwork) { record in
+            ArtworkDetailPreviewView(
+                record: record,
+                onDismiss: { previewingArtwork = nil },
+                onDelete: { target in
+                    deleteSingleArtwork(target)
+                    previewingArtwork = nil
+                }
+            )
+            .frame(minWidth: 900, idealWidth: 1040, minHeight: 660, idealHeight: 760)
+        }
+        .sheet(item: $infoArtwork) { record in
+            ArtworkInfoSheet(record: record)
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showingShareSheet) {
+            ShareActivityView(activityItems: exportItems)
         }
     }
 
@@ -88,7 +161,7 @@ public struct MacHomeView: View {
     private var sidebarContent: some View {
         List(selection: $selectedSection) {
             Section("作品庫") {
-                ForEach([MacSidebarSection.allArtworks, .savedImages, .settingsOnly]) { section in
+                ForEach([MacSidebarSection.allArtworks, .favorites, .savedImages, .settingsOnly]) { section in
                     NavigationLink(value: section) {
                         Label(section.rawValue, systemImage: section.icon)
                             .badge(badgeCount(for: section))
@@ -123,6 +196,7 @@ public struct MacHomeView: View {
     private func badgeCount(for section: MacSidebarSection) -> Int {
         switch section {
         case .allArtworks: return artworks.count
+        case .favorites: return artworks.filter { $0.isFavorite }.count
         case .savedImages: return artworks.filter { $0.storagePolicy == .fullImage }.count
         case .settingsOnly: return artworks.filter { $0.storagePolicy == .settingsOnly }.count
         case .templates: return templates.count
@@ -134,7 +208,7 @@ public struct MacHomeView: View {
     @ViewBuilder
     private var detailContent: some View {
         switch selectedSection {
-        case .allArtworks, .savedImages, .settingsOnly:
+        case .allArtworks, .favorites, .savedImages, .settingsOnly:
             artworksGridView
         case .templates:
             templatesListView
@@ -144,17 +218,24 @@ public struct MacHomeView: View {
     }
 
     private var artworksGridView: some View {
-        Group {
-            if filteredArtworks.isEmpty {
-                emptyStateDropView
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 16)], spacing: 16) {
-                        ForEach(filteredArtworks) { record in
-                            artworkCard(record)
+        VStack(spacing: 0) {
+            if isSelectMode {
+                selectionActionBar
+                Divider()
+            }
+
+            Group {
+                if filteredArtworks.isEmpty {
+                    emptyStateDropView
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 16)], spacing: 16) {
+                            ForEach(filteredArtworks) { record in
+                                artworkCard(record)
+                            }
                         }
+                        .padding(20)
                     }
-                    .padding(20)
                 }
             }
         }
@@ -171,31 +252,106 @@ public struct MacHomeView: View {
         }
     }
 
-    private func artworkCard(_ record: ArtworkRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                    .aspectRatio(1, contentMode: .fit)
+    private var selectionActionBar: some View {
+        let allIDs = filteredArtworks.map(\.id)
+        let isAllSelected = selectionState.isAllSelected(of: allIDs)
+        return HStack(spacing: 12) {
+            Button(isAllSelected ? "取消全選" : "全選") {
+                selectionState.toggleSelectAll(from: allIDs)
+            }
+            .buttonStyle(.bordered)
 
-                if let thumb = record.thumbnailData, let nsImg = NSImage(data: thumb) {
-                    Image(nsImage: nsImg)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .padding(8)
-                } else {
-                    Image(systemName: "photo")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.secondary)
+            Text("已選取 \(selectionState.selectedIDs.count) 項")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button {
+                exportSelectedArtworks()
+            } label: {
+                Label("批次導出", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(selectionState.selectedIDs.isEmpty)
+
+            Button(role: .destructive) {
+                deleteSelectedArtworks()
+            } label: {
+                Label("批次刪除", systemImage: "trash")
+            }
+            .buttonStyle(.bordered)
+            .disabled(selectionState.selectedIDs.isEmpty)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private func artworkCard(_ record: ArtworkRecord) -> some View {
+        let isSelected = selectionState.isSelected(record.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .aspectRatio(1, contentMode: .fit)
+
+                    if let thumb = record.displayPreviewData, let nsImg = NSImage(data: thumb) {
+                        Image(nsImage: nsImg)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .padding(8)
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.system(size: 36))
+                            .foregroundStyle(.secondary)
+                    }
                 }
+
+                HStack(spacing: 6) {
+                    if record.isFavorite {
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink)
+                            .padding(6)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    if isSelectMode {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                            .padding(6)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                }
+                .padding(8)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(record.title.isEmpty ? "未命名作品" : record.title)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(record.title.isEmpty ? "未命名作品" : record.title)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        infoArtwork = record
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("作品資訊")
+
+                    Button {
+                        openEditor(for: record)
+                    } label: {
+                        Label("編輯", systemImage: "slider.horizontal.3")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
 
                 HStack {
                     Text(record.storagePolicy == .fullImage ? "已存圖" : "僅設定")
@@ -217,7 +373,94 @@ public struct MacHomeView: View {
         .padding(10)
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(isSelected && isSelectMode ? Color.accentColor : Color.clear, lineWidth: 2)
+        )
         .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture {
+            if isSelectMode {
+                selectionState.toggle(record.id)
+            } else {
+                previewingArtwork = record
+            }
+        }
+        .contextMenu {
+            Button {
+                openEditor(for: record)
+            } label: {
+                Label("編輯作品", systemImage: "slider.horizontal.3")
+            }
+
+            Button {
+                previewingArtwork = record
+            } label: {
+                Label("全螢幕預覽", systemImage: "eye")
+            }
+
+            Button {
+                infoArtwork = record
+            } label: {
+                Label("作品資訊", systemImage: "info.circle")
+            }
+
+            Button {
+                exportSingleArtwork(record)
+            } label: {
+                Label("導出圖片", systemImage: "square.and.arrow.up")
+            }
+
+            Button {
+                record.isFavorite.toggle()
+                try? modelContext.save()
+            } label: {
+                Label(record.isFavorite ? "取消最愛" : "加入最愛", systemImage: record.isFavorite ? "heart.slash" : "heart")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                deleteSingleArtwork(record)
+            } label: {
+                Label("刪除作品", systemImage: "trash")
+            }
+        }
+    }
+
+    private func openEditor(for record: ArtworkRecord) {
+        activeEditSession = ArtworkEditSessionBuilder.makeSession(for: record)
+    }
+
+    private func exportSingleArtwork(_ record: ArtworkRecord) {
+        if let img = ArtworkExportHelper.exportImage(for: record) {
+            exportItems = [img]
+            showingShareSheet = true
+        }
+    }
+
+    private func deleteSingleArtwork(_ record: ArtworkRecord) {
+        selectionState.deselect(record.id)
+        modelContext.delete(record)
+        try? modelContext.save()
+    }
+
+    private func exportSelectedArtworks() {
+        let selectedRecords = filteredArtworks.filter { selectionState.isSelected($0.id) }
+        let images = ArtworkExportHelper.exportImages(for: selectedRecords)
+        if !images.isEmpty {
+            exportItems = images
+            showingShareSheet = true
+        }
+    }
+
+    private func deleteSelectedArtworks() {
+        for record in filteredArtworks where selectionState.isSelected(record.id) {
+            modelContext.delete(record)
+        }
+        try? modelContext.save()
+        selectionState.deselectAll()
+        isSelectMode = false
     }
 
     private var emptyStateDropView: some View {
@@ -236,77 +479,195 @@ public struct MacHomeView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
 
-            Button("選擇相片匯入") {
-                openFilePicker()
+            HStack(spacing: 12) {
+                Button("快速導入預覽") {
+                    openFilePicker(quickImport: true)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+
+                Button("選擇相片編輯") {
+                    openFilePicker(quickImport: false)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // MARK: - Templates Management (Task 8.7)
     private var templatesListView: some View {
-        List(templates) { template in
+        VStack(spacing: 0) {
             HStack {
-                VStack(alignment: .leading) {
-                    Text(template.name)
-                        .font(.headline)
-                    Text("畫布比例: \(template.canvasRatioRaw)")
-                        .font(.caption)
+                Text("已儲存的畫布模板 (\(templates.count))")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    let defaultDoc = FrameDocument()
+                    let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
+                    let tpl = FrameTemplate(
+                        name: "新畫布模板 \(templates.count + 1)",
+                        documentJSON: json
+                    )
+                    modelContext.insert(tpl)
+                    try? modelContext.save()
+                } label: {
+                    Label("新增預設模板", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+
+            Divider()
+
+            List {
+                ForEach(templates) { template in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(template.name)
+                                .font(.headline)
+                            Text("建立時間：\(template.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            modelContext.delete(template)
+                            try? modelContext.save()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("刪除模板")
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .overlay {
+                if templates.isEmpty {
+                    Text("尚無儲存的模板（可在編輯器右上角選單將當前排版另存為新模板）")
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
-                Text(template.createdAt, style: .date)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-        }
-        .overlay {
-            if templates.isEmpty {
-                Text("尚無儲存的模板")
-                    .foregroundStyle(.secondary)
             }
         }
     }
 
+    // MARK: - Manual Lenses Management (Task 8.7)
     private var lensesListView: some View {
-        List(lenses) { lens in
+        VStack(spacing: 0) {
             HStack {
-                VStack(alignment: .leading) {
-                    Text(lens.name)
-                        .font(.headline)
-                    Text(lens.displayTitle)
-                        .font(.caption)
+                Text("手動老鏡設備庫 (\(lenses.count))")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    showingAddLens = true
+                } label: {
+                    Label("新增手動鏡頭", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+
+            Divider()
+
+            List {
+                ForEach(lenses) { lens in
+                    HStack(spacing: 12) {
+                        Button {
+                            lens.isFavorite.toggle()
+                            try? modelContext.save()
+                        } label: {
+                            Image(systemName: lens.isFavorite ? "star.fill" : "star")
+                                .foregroundStyle(lens.isFavorite ? .yellow : .secondary)
+                        }
+                        .buttonStyle(.borderless)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lens.name)
+                                .font(.headline)
+                            Text("\(lens.brand.isEmpty ? "手動老鏡" : lens.brand) · \(Int(lens.focalLength))mm f/\(String(format: "%.1f", lens.maxAperture))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            modelContext.delete(lens)
+                            try? modelContext.save()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("刪除鏡頭")
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .overlay {
+                if lenses.isEmpty {
+                    Text("尚無手動鏡頭，點選右上角「新增手動鏡頭」建立常用老鏡參數")
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
-                if lens.isFavorite {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(.yellow)
+            }
+        }
+        .sheet(isPresented: $showingAddLens) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("新增手動老鏡")
+                    .font(.headline)
+
+                TextField("鏡頭名稱 (如 Summicron 35mm)", text: $newLensName)
+                    .textFieldStyle(.roundedBorder)
+                TextField("品牌 / 卡口 (如 Leica M)", text: $newLensBrand)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("焦距 (mm)", text: $newLensFocal)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("最大光圈 (如 2.0)", text: $newLensAperture)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("取消") {
+                        showingAddLens = false
+                    }
+                    Button("新增") {
+                        let f = Double(newLensFocal) ?? 50
+                        let a = Double(newLensAperture) ?? 1.4
+                        let lens = ManualLens(name: newLensName, focalLength: f, maxAperture: a, brand: newLensBrand)
+                        modelContext.insert(lens)
+                        try? modelContext.save()
+                        newLensName = ""
+                        newLensBrand = ""
+                        showingAddLens = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newLensName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .padding(.vertical, 4)
-        }
-        .overlay {
-            if lenses.isEmpty {
-                Text("尚無手動鏡頭")
-                    .foregroundStyle(.secondary)
-            }
+            .padding(20)
+            .frame(width: 360)
         }
     }
 
     // MARK: - Actions
-    private func openFilePicker() {
+    private func openFilePicker(quickImport: Bool) {
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
+        panel.allowsMultipleSelection = !quickImport
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowedContentTypes = [.image]
 
         if panel.runModal() == .OK {
-            for url in panel.urls {
-                importImage(from: url)
+            if quickImport, let firstURL = panel.urls.first {
+                guard let data = try? Data(contentsOf: firstURL),
+                      let cg = ImageDecodingService.createOrientedCGImage(from: data) else { return }
+                let exif = ExifParserService.parse(imageData: data)
+                quickImportPayload = QuickImportPayload(image: cg, exif: exif)
+            } else {
+                for url in panel.urls {
+                    importImage(from: url)
+                }
             }
         }
     }
@@ -355,6 +716,7 @@ public struct MacHomeView: View {
         }
         modelContext.insert(record)
         try? modelContext.save()
+        openEditor(for: record)
     }
 }
 #endif

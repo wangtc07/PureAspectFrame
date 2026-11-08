@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 /// 支援直接點選/雙擊輸入數值與滑動滾輪式直調的標籤框
@@ -48,7 +47,7 @@ public struct EditableNumberBadge: View {
         return min(max(newValue, range.lowerBound), range.upperBound)
     }
     
-    public var body: some View {
+    private var badgeLabel: some View {
         HStack(spacing: 3) {
             if isDragging {
                 Image(systemName: "arrow.up.and.down")
@@ -79,66 +78,70 @@ public struct EditableNumberBadge: View {
         .scaleEffect(isDragging ? 1.08 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isDragging)
         .contentShape(Capsule())
-        .gesture(
-            DragGesture(minimumDistance: 3)
-                .onChanged { gesture in
-                    guard enableScrubber else { return }
-                    if !isDragging {
-                        isDragging = true
-                        dragStartValue = value
-                        lastFeedbackInt = Int(round(value))
+    }
+
+    public var body: some View {
+        badgeLabel
+            .gesture(
+                DragGesture(minimumDistance: 3)
+                    .onChanged { gesture in
+                        guard enableScrubber else { return }
+                        if !isDragging {
+                            isDragging = true
+                            dragStartValue = value
+                            lastFeedbackInt = Int(round(value))
+                        }
+                        let scrubbed = Self.calculateScrubbedValue(
+                            startValue: dragStartValue,
+                            translationY: gesture.translation.height,
+                            sensitivity: 3.0,
+                            range: range
+                        )
+                        value = scrubbed
+                        
+                        let roundedInt = Int(round(scrubbed))
+                        if roundedInt != lastFeedbackInt {
+                            lastFeedbackInt = roundedInt
+                            #if canImport(UIKit)
+                            let generator = UISelectionFeedbackGenerator()
+                            generator.selectionChanged()
+                            #endif
+                        }
                     }
-                    let scrubbed = Self.calculateScrubbedValue(
-                        startValue: dragStartValue,
-                        translationY: gesture.translation.height,
-                        sensitivity: 3.0,
-                        range: range
-                    )
-                    value = scrubbed
-                    
-                    let roundedInt = Int(round(scrubbed))
-                    if roundedInt != lastFeedbackInt {
-                        lastFeedbackInt = roundedInt
-                        #if canImport(UIKit)
-                        let generator = UISelectionFeedbackGenerator()
-                        generator.selectionChanged()
-                        #endif
+                    .onEnded { _ in
+                        isDragging = false
+                        lastFeedbackInt = nil
                     }
-                }
-                .onEnded { _ in
-                    isDragging = false
-                    lastFeedbackInt = nil
-                }
-        )
-        .onTapGesture(count: 2) {
-            textInput = String(format: "%.0f", value)
-            isEditing = true
-            #if canImport(UIKit)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
-        }
-        .onTapGesture(count: 1) {
-            if !requireDoubleTapToEdit {
+            )
+            .onTapGesture(count: 2) {
                 textInput = String(format: "%.0f", value)
                 isEditing = true
-            } else {
-                onSelect?()
+                #if canImport(UIKit)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
             }
-        }
-        .alert("修改數值", isPresented: $isEditing) {
-            TextField("請輸入數值 (\(unit))", text: $textInput)
-                .keyboardType(.numberPad)
-            Button("確定") {
-                if let doubleVal = Double(textInput) {
-                    let clamped = min(max(CGFloat(doubleVal), range.lowerBound), range.upperBound)
-                    value = clamped
+            .onTapGesture(count: 1) {
+                if !requireDoubleTapToEdit {
+                    textInput = String(format: "%.0f", value)
+                    isEditing = true
+                } else {
+                    onSelect?()
                 }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("請輸入 \(title ?? "數值")，範圍 \(Int(range.lowerBound)) ~ \(Int(range.upperBound)) \(unit)")
-        }
+            .alert("修改數值", isPresented: $isEditing) {
+                TextField("請輸入數值 (\(unit))", text: $textInput)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                Button("確定") {
+                    if let doubleVal = Double(textInput) {
+                        let clamped = min(max(CGFloat(doubleVal), range.lowerBound), range.upperBound)
+                        value = clamped
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("請輸入 \(title ?? "數值")，範圍 \(Int(range.lowerBound)) ~ \(Int(range.upperBound)) \(unit)")
+            }
     }
 }
-
-#endif

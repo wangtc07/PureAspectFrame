@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -201,16 +200,26 @@ public struct EditorView: View {
 
     public var body: some View {
         GeometryReader { rootGeo in
+            #if os(iOS)
             let safeTop = max(rootGeo.safeAreaInsets.top, 54.0)
             let safeBottom = max(rootGeo.safeAreaInsets.bottom, 20.0)
+            #else
+            let safeTop = max(rootGeo.safeAreaInsets.top, 12.0)
+            let safeBottom = max(rootGeo.safeAreaInsets.bottom, 16.0)
+            #endif
             let keyboardInset = Self.keyboardContentInset(overlap: keyboardOverlap)
             let bottomPadding = max(keyboardInset, safeBottom)
             let topExtension = Self.topChromeHeight(safeTop: safeTop)
 
             ZStack(alignment: .top) {
                 // 背景色 (深色/淺色自適應)
+                #if canImport(UIKit)
                 Color(uiColor: .systemBackground)
                     .ignoresSafeArea()
+                #else
+                Color(nsColor: .windowBackgroundColor)
+                    .ignoresSafeArea()
+                #endif
 
                 VStack(spacing: 0) {
                     // 頂欄改畫在最上面一層。這裡先空出同樣高度，照片與畫布的座標跟以前一樣。
@@ -300,7 +309,9 @@ public struct EditorView: View {
             #endif
         }
         .ignoresSafeArea()
+        #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        #endif
         .onAppear {
             if session.activeDraft == nil {
                 session.enter(.photo)
@@ -591,9 +602,11 @@ public struct EditorView: View {
                 }
             }
             .navigationTitle("模板管理")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("關閉") { showingTemplateSheet = false }
                 }
             }
@@ -601,4 +614,3 @@ public struct EditorView: View {
         .presentationDetents([.medium, .large])
     }
 }
-#endif

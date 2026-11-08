@@ -1,8 +1,9 @@
-#if os(iOS)
 import SwiftUI
 import SwiftData
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 #if canImport(Photos)
 import Photos
@@ -20,7 +21,7 @@ public struct ArtworkDetailPreviewView: View {
     /// 初始點進來的作品
     private let initialArtworkID: UUID
     public var onDismiss: (() -> Void)?
-    public var onReEdit: ((ArtworkRecord, UIImage?) -> Void)?
+    public var onReEdit: ((ArtworkRecord, PlatformImage?) -> Void)?
     public var onDelete: ((ArtworkRecord) -> Void)?
 
     /// 當前正在檢視的作品 ID
@@ -72,7 +73,7 @@ public struct ArtworkDetailPreviewView: View {
         record: ArtworkRecord,
         cardFrames: [UUID: CGRect] = [:],
         onDismiss: (() -> Void)? = nil,
-        onReEdit: ((ArtworkRecord, UIImage?) -> Void)? = nil,
+        onReEdit: ((ArtworkRecord, PlatformImage?) -> Void)? = nil,
         onDelete: ((ArtworkRecord) -> Void)? = nil
     ) {
         self.initialArtworkID = record.id
@@ -240,14 +241,22 @@ public struct ArtworkDetailPreviewView: View {
         } message: {
             Text("刪除後將無法復原。")
         }
+        #if os(iOS)
         .fullScreenCover(item: $editingSession, onDismiss: {
-            #if canImport(UIKit)
             ArtworkPreviewImageCache.clear()
-            #endif
             prefetchNeighboringImages()
         }) { session in
             EditorView(session: session)
         }
+        #else
+        .sheet(item: $editingSession, onDismiss: {
+            ArtworkPreviewImageCache.clear()
+            prefetchNeighboringImages()
+        }) { session in
+            EditorView(session: session)
+                .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+        }
+        #endif
         .onAppear {
             prefetchNeighboringImages()
         }
@@ -582,8 +591,15 @@ public struct ArtworkDetailPreviewView: View {
                     return 0
                 }()
 
-                Image(uiImage: image)
-                    .resizable()
+                Group {
+                    #if canImport(UIKit)
+                    Image(uiImage: image)
+                        .resizable()
+                    #else
+                    Image(nsImage: image)
+                        .resizable()
+                    #endif
+                }
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: effectiveCornerRadius, style: .continuous))
                     .scaleEffect(effectiveScale)
@@ -627,9 +643,16 @@ public struct ArtworkDetailPreviewView: View {
                         } label: {
                             ZStack {
                                 if let thumbData = stripItem.displayPreviewData,
-                                   let uiImage = UIImage(data: thumbData) {
-                                    Image(uiImage: uiImage)
-                                        .resizable()
+                                   let pImage = PlatformImage(data: thumbData) {
+                                    Group {
+                                        #if canImport(UIKit)
+                                        Image(uiImage: pImage)
+                                            .resizable()
+                                        #else
+                                        Image(nsImage: pImage)
+                                            .resizable()
+                                        #endif
+                                    }
                                         .scaledToFill()
                                         .frame(
                                             width: isCurrent ? currentWidth : normalWidth,
@@ -878,8 +901,7 @@ public struct ArtworkDetailPreviewView: View {
         }
     }
 
-    private func loadUIImage(for record: ArtworkRecord) -> UIImage? {
-        #if canImport(UIKit)
+    private func loadUIImage(for record: ArtworkRecord) -> PlatformImage? {
         if let cached = ArtworkPreviewImageCache.image(for: record.id) {
             return cached
         }
@@ -891,7 +913,6 @@ public struct ArtworkDetailPreviewView: View {
             ArtworkPreviewImageCache.store(generated, for: record.id)
             return generated
         }
-        #endif
         return nil
     }
 
@@ -922,4 +943,3 @@ public struct ArtworkDetailPreviewView: View {
         return ""
     }
 }
-#endif

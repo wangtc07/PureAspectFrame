@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import PhotosUI
 
@@ -101,6 +100,8 @@ public struct EditorOptionAdjustViews: View {
     @State private var signaturePickerItem: PhotosPickerItem?
     @State private var borderWidthText = ""
     @State private var borderEdgeLinks = BorderEdgeLinks()
+    @State private var showingBorderColorPicker = false
+    @State private var showingBackgroundColorPicker = false
 
     public init(
         session: EditSession,
@@ -431,12 +432,15 @@ public struct EditorOptionAdjustViews: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 TextField("寬度", text: $borderWidthText)
+                    #if os(iOS)
                     .keyboardType(.decimalPad)
+                    #endif
                     .multilineTextAlignment(.trailing)
                     .font(.footnote.monospacedDigit())
                     .frame(width: 56)
                     .focused($isBorderWidthFocused)
                     .onSubmit(commitBorderWidthText)
+                    #if os(iOS)
                     .toolbar {
                         ToolbarItemGroup(placement: .keyboard) {
                             if isBorderWidthFocused {
@@ -449,6 +453,7 @@ public struct EditorOptionAdjustViews: View {
                             }
                         }
                     }
+                    #endif
                 Text("%")
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -587,7 +592,10 @@ public struct EditorOptionAdjustViews: View {
     }
 
     private var borderColorView: some View {
-        guard let id = currentBorderID else { return AnyView(EmptyView()) }
+        guard let id = currentBorderID, let ring = session.displayedDocument.layers.border(id) else {
+            return AnyView(EmptyView())
+        }
+        let hsb = ColorSpaceService.rgbToHsb(r: ring.color.red, g: ring.color.green, b: ring.color.blue)
         return AnyView(
             HStack(spacing: 16) {
                 Text("顏色")
@@ -602,6 +610,7 @@ public struct EditorOptionAdjustViews: View {
                     Circle().fill(Color.white).frame(width: 28, height: 28)
                         .overlay(Circle().strokeBorder(Color.gray.opacity(0.4), lineWidth: 1))
                 }
+                .buttonStyle(.plain)
                 Button {
                     session.edit { snapshot in
                         snapshot.document.layers.setColor(.black, on: id)
@@ -609,6 +618,7 @@ public struct EditorOptionAdjustViews: View {
                 } label: {
                     Circle().fill(Color.black).frame(width: 28, height: 28)
                 }
+                .buttonStyle(.plain)
                 Button {
                     session.edit { snapshot in
                         snapshot.document.layers.setColor(RGBColor(red: 0.95, green: 0.92, blue: 0.88), on: id)
@@ -616,6 +626,70 @@ public struct EditorOptionAdjustViews: View {
                 } label: {
                     Circle().fill(Color(red: 0.95, green: 0.92, blue: 0.88)).frame(width: 28, height: 28)
                         .overlay(Circle().strokeBorder(Color.gray.opacity(0.4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                Button {
+                    showingBorderColorPicker = true
+                } label: {
+                    Image(systemName: "eyedropper.halffull")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Color(red: ring.color.red, green: ring.color.green, blue: ring.color.blue),
+                            in: Circle()
+                        )
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("自訂邊框顏色")
+                .sheet(isPresented: $showingBorderColorPicker) {
+                    HSBColorPickerView(
+                        hue: Binding(
+                            get: { hsb.h },
+                            set: { newH in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.layers.border(id)?.color.red ?? 1,
+                                    g: session.displayedDocument.layers.border(id)?.color.green ?? 1,
+                                    b: session.displayedDocument.layers.border(id)?.color.blue ?? 1
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: newH, s: cur.s, b: cur.b)
+                                session.edit { snapshot in
+                                    snapshot.document.layers.setColor(RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b), on: id)
+                                }
+                            }
+                        ),
+                        saturation: Binding(
+                            get: { hsb.s },
+                            set: { newS in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.layers.border(id)?.color.red ?? 1,
+                                    g: session.displayedDocument.layers.border(id)?.color.green ?? 1,
+                                    b: session.displayedDocument.layers.border(id)?.color.blue ?? 1
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: cur.h, s: newS, b: cur.b)
+                                session.edit { snapshot in
+                                    snapshot.document.layers.setColor(RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b), on: id)
+                                }
+                            }
+                        ),
+                        brightness: Binding(
+                            get: { hsb.b },
+                            set: { newB in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.layers.border(id)?.color.red ?? 1,
+                                    g: session.displayedDocument.layers.border(id)?.color.green ?? 1,
+                                    b: session.displayedDocument.layers.border(id)?.color.blue ?? 1
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: cur.h, s: cur.s, b: newB)
+                                session.edit { snapshot in
+                                    snapshot.document.layers.setColor(RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b), on: id)
+                                }
+                            }
+                        )
+                    )
+                    #if os(macOS)
+                    .frame(minWidth: 400, minHeight: 420)
+                    #endif
                 }
             }
         )
@@ -653,6 +727,7 @@ public struct EditorOptionAdjustViews: View {
 
     private var borderBackgroundView: some View {
         let bg = session.displayedDocument.background
+        let hsb = ColorSpaceService.rgbToHsb(r: bg.color.red, g: bg.color.green, b: bg.color.blue)
         return VStack(spacing: 10) {
             HStack {
                 Text("底色")
@@ -667,12 +742,77 @@ public struct EditorOptionAdjustViews: View {
                     Circle().fill(Color.white).frame(width: 24, height: 24)
                         .overlay(Circle().strokeBorder(Color.gray.opacity(0.4), lineWidth: 1))
                 }
+                .buttonStyle(.plain)
                 Button {
                     session.edit { snapshot in
                         snapshot.document.background.color = .black
                     }
                 } label: {
                     Circle().fill(Color.black).frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    showingBackgroundColorPicker = true
+                } label: {
+                    Image(systemName: "eyedropper.halffull")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .background(
+                            Color(red: bg.color.red, green: bg.color.green, blue: bg.color.blue),
+                            in: Circle()
+                        )
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("自訂底色")
+                .sheet(isPresented: $showingBackgroundColorPicker) {
+                    HSBColorPickerView(
+                        hue: Binding(
+                            get: { hsb.h },
+                            set: { newH in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.background.color.red,
+                                    g: session.displayedDocument.background.color.green,
+                                    b: session.displayedDocument.background.color.blue
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: newH, s: cur.s, b: cur.b)
+                                session.edit { snapshot in
+                                    snapshot.document.background.color = RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b)
+                                }
+                            }
+                        ),
+                        saturation: Binding(
+                            get: { hsb.s },
+                            set: { newS in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.background.color.red,
+                                    g: session.displayedDocument.background.color.green,
+                                    b: session.displayedDocument.background.color.blue
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: cur.h, s: newS, b: cur.b)
+                                session.edit { snapshot in
+                                    snapshot.document.background.color = RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b)
+                                }
+                            }
+                        ),
+                        brightness: Binding(
+                            get: { hsb.b },
+                            set: { newB in
+                                let cur = ColorSpaceService.rgbToHsb(
+                                    r: session.displayedDocument.background.color.red,
+                                    g: session.displayedDocument.background.color.green,
+                                    b: session.displayedDocument.background.color.blue
+                                )
+                                let rgb = ColorSpaceService.hsbToRgb(h: cur.h, s: cur.s, b: newB)
+                                session.edit { snapshot in
+                                    snapshot.document.background.color = RGBColor(red: rgb.r, green: rgb.g, blue: rgb.b)
+                                }
+                            }
+                        )
+                    )
+                    #if os(macOS)
+                    .frame(minWidth: 400, minHeight: 420)
+                    #endif
                 }
             }
 
@@ -870,7 +1010,9 @@ public struct EditorOptionAdjustViews: View {
                 )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 80)
+                #if os(iOS)
                 .keyboardType(.decimalPad)
+                #endif
             }
         }
     }
@@ -1032,4 +1174,3 @@ public struct SpacerIconBadge: View {
         }
     }
 }
-#endif

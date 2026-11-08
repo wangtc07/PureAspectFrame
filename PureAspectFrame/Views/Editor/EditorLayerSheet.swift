@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 /// 圖層面板 (E20)
@@ -72,12 +71,16 @@ public struct EditorLayerSheet: View {
                 }
             }
             .navigationTitle("圖層")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
+                #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                #endif
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
                         dismiss()
                     }
@@ -85,6 +88,9 @@ public struct EditorLayerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 360)
+        #endif
     }
 
     private func iconName(for ref: LayerRef) -> String {
@@ -179,4 +185,3 @@ public struct EditorLayerSheet: View {
         }
     }
 }
-#endif

@@ -1,35 +1,34 @@
 import Foundation
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
-/// 針對歷史作品放大預覽的高性能解碼圖片快取 (Decoded UIImage Cache for Smooth 120fps Interaction)
+/// 針對歷史作品放大預覽的高性能解碼圖片快取 (Decoded Image Cache for Smooth 120fps Interaction)
 /// 避免在手勢拖曳、縮放與滑動換頁期間重複在主線程解碼高解析度 JPEG
 public enum ArtworkPreviewImageCache: @unchecked Sendable {
-    #if canImport(UIKit)
-    private static let cache: NSCache<NSUUID, UIImage> = {
-        let c = NSCache<NSUUID, UIImage>()
+    private static let cache: NSCache<NSUUID, PlatformImage> = {
+        let c = NSCache<NSUUID, PlatformImage>()
         c.countLimit = 48
         return c
     }()
 
-    private static let dataCache: NSCache<NSNumber, UIImage> = {
-        let c = NSCache<NSNumber, UIImage>()
+    private static let dataCache: NSCache<NSNumber, PlatformImage> = {
+        let c = NSCache<NSNumber, PlatformImage>()
         c.countLimit = 48
         return c
     }()
-    #endif
 
-    #if canImport(UIKit)
-    public static func image(for id: UUID) -> UIImage? {
+    public static func image(for id: UUID) -> PlatformImage? {
         cache.object(forKey: id as NSUUID)
     }
 
-    public static func store(_ image: UIImage, for id: UUID) {
+    public static func store(_ image: PlatformImage, for id: UUID) {
         cache.setObject(image, forKey: id as NSUUID)
     }
 
-    public static func image(for data: Data) -> UIImage? {
+    public static func image(for data: Data) -> PlatformImage? {
         var hasher = Hasher()
         hasher.combine(data.count)
         if data.count <= 256 {
@@ -42,7 +41,7 @@ public enum ArtworkPreviewImageCache: @unchecked Sendable {
         if let cached = dataCache.object(forKey: key) {
             return cached
         }
-        guard let decoded = UIImage(data: data) else { return nil }
+        guard let decoded = PlatformImage(data: data) else { return nil }
         dataCache.setObject(decoded, forKey: key)
         return decoded
     }
@@ -51,8 +50,4 @@ public enum ArtworkPreviewImageCache: @unchecked Sendable {
         cache.removeAllObjects()
         dataCache.removeAllObjects()
     }
-    #else
-    public static func image(for id: UUID) -> Any? { nil }
-    public static func clear() {}
-    #endif
 }

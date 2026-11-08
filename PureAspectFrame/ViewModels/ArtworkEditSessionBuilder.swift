@@ -25,6 +25,13 @@ public enum ArtworkEditSessionBuilder {
         if baseCG == nil, let data = record.displayPreviewData, let uiImg = UIImage(data: data) {
             baseCG = uiImg.normalizedCGImage()
         }
+        #else
+        if baseCG == nil, let sourceData = record.sourceImageData {
+            baseCG = ImageDecodingService.createOrientedCGImage(from: sourceData)
+        }
+        if baseCG == nil, let data = record.displayPreviewData {
+            baseCG = ImageDecodingService.createOrientedCGImage(from: data)
+        }
         #endif
         let cg = baseCG ?? DemoImageProvider.makeDemoImage()
 

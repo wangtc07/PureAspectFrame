@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -122,9 +121,15 @@ public struct ArtworkInfoSheet: View {
                     infoRow(title: "導出畫質", value: outputSizeTitle(doc.output.effectiveSize), icon: "arrow.down.circle")
                 }
             }
+            #if os(iOS)
             .listStyle(.insetGrouped)
+            #else
+            .listStyle(.inset)
+            #endif
             .navigationTitle("作品資訊")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
@@ -133,6 +138,9 @@ public struct ArtworkInfoSheet: View {
                 }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 
     private func infoRow(title: String, value: String, icon: String) -> some View {
@@ -187,5 +195,3 @@ public struct ArtworkInfoSheet: View {
         return String(format: "%.1f MB", mb)
     }
 }
-
-#endif

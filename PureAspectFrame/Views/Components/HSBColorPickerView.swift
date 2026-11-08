@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 /// 支援 HSB、RGB 與 Hex 雙向連動之色彩選擇器
@@ -55,7 +54,9 @@ public struct HSBColorPickerView: View {
                         
                         TextField("FFFFFF", text: $hexInput)
                             .font(.system(.subheadline, design: .monospaced, weight: .bold))
+                            #if os(iOS)
                             .textInputAutocapitalization(.characters)
+                            #endif
                             .autocorrectionDisabled()
                             .frame(width: 72)
                             .focused($isHexFocused)
@@ -70,6 +71,7 @@ public struct HSBColorPickerView: View {
                                     commitHexInput()
                                 }
                             }
+                            #if os(iOS)
                             .toolbar {
                                 ToolbarItemGroup(placement: .keyboard) {
                                     Spacer()
@@ -89,6 +91,7 @@ public struct HSBColorPickerView: View {
                                     .accessibilityIdentifier("keyboard_hex_checkmark_done")
                                 }
                             }
+                            #endif
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -122,7 +125,11 @@ public struct HSBColorPickerView: View {
                                 .background {
                                     if colorMode == mode {
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            #if canImport(UIKit)
                                             .fill(Color(.systemBackground))
+                                            #else
+                                            .fill(Color(nsColor: .windowBackgroundColor))
+                                            #endif
                                             .shadow(color: Color.black.opacity(0.12), radius: 3, x: 0, y: 1)
                                     }
                                 }
@@ -150,7 +157,9 @@ public struct HSBColorPickerView: View {
             .padding(.horizontal, 20)
             .padding(.top, 10)
             .navigationTitle("")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
@@ -507,7 +516,9 @@ public struct SliderDirectValueInput: View {
     public var body: some View {
         HStack(spacing: 2) {
             TextField("", text: $text)
+                #if os(iOS)
                 .keyboardType(.numberPad)
+                #endif
                 .multilineTextAlignment(.trailing)
                 .font(.system(.subheadline, design: .monospaced, weight: .semibold))
                 .focused($isFocused)
@@ -522,6 +533,7 @@ public struct SliderDirectValueInput: View {
                 .onSubmit {
                     commitText()
                 }
+                #if os(iOS)
                 .toolbar {
                     ToolbarItemGroup(placement: .keyboard) {
                         Spacer()
@@ -541,6 +553,7 @@ public struct SliderDirectValueInput: View {
                         .accessibilityIdentifier("keyboard_slider_checkmark_done")
                     }
                 }
+                #endif
             
             if !suffix.isEmpty {
                 Text(suffix)
@@ -592,5 +605,3 @@ public struct SliderDirectValueInput: View {
         }
     }
 }
-
-#endif

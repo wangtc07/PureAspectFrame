@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -317,9 +316,36 @@ struct InfoBrickBoardView: View {
         )
         .accessibilityHidden(true)
         #else
-        Color.clear
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
+        GeometryReader { geo in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { value in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            let dist = (dx * dx + dy * dy).squareRoot()
+                            if dist >= 6 {
+                                if self.drag?.phase != .lifting {
+                                    self.liftBegan(hit, window: value.startLocation)
+                                }
+                                self.liftMoved(value.location)
+                            }
+                        }
+                        .onEnded { value in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            let dist = (dx * dx + dy * dy).squareRoot()
+                            if self.drag?.phase == .lifting {
+                                self.liftEnded(value.location)
+                            } else if dist < 6 {
+                                let localX = value.location.x - geo.frame(in: .global).minX
+                                onTap(localX, geo.size.width)
+                            }
+                        }
+                )
+        }
+        .accessibilityHidden(true)
         #endif
     }
 
@@ -1026,6 +1052,4 @@ final class BrickTouchView: UIView {
         coordinator?.handleTap(tap)
     }
 }
-#endif
-
 #endif

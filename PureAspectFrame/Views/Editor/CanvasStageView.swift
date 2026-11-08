@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -643,5 +642,3 @@ public struct CanvasStageView: View {
         target.resolvedInfoSlot(in: session.displayedDocument.layers.infos.keys)
     }
 }
-
-#endif

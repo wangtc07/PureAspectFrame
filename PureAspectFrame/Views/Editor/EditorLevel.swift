@@ -1,4 +1,3 @@
-#if os(iOS)
 import Foundation
 
 /// 編輯器底部導覽的四個層級 (§16.10)
@@ -53,5 +52,3 @@ public enum ActiveOption: Hashable, Equatable {
         }
     }
 }
-
-#endif

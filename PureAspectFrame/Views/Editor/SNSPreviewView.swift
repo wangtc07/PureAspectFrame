@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 extension SNSPlatform: Identifiable {
@@ -618,15 +617,24 @@ public struct SNSPreviewView: View {
                     }
                 }
             }
+            #if canImport(UIKit)
             .background(Color(uiColor: .systemBackground))
+            #else
+            .background(Color(nsColor: .windowBackgroundColor))
+            #endif
             .navigationTitle("SNS 發佈預覽")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     CloseToolbarButton { dismiss() }
                 }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 680)
+        #endif
     }
     
     // MARK: - 共用中性假頭像
@@ -684,7 +692,9 @@ public struct SNSPreviewView: View {
                             .tag(idx)
                     }
                 }
+                #if os(iOS)
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                #endif
                 .frame(width: screenWidth, height: mediaHeight)
                 .clipShape(Rectangle())
                 
@@ -742,7 +752,11 @@ public struct SNSPreviewView: View {
                             .frame(width: 18, height: 18)
                             .overlay(
                                 Circle()
+                                    #if canImport(UIKit)
                                     .stroke(Color(uiColor: .systemBackground), lineWidth: 1.5)
+                                    #else
+                                    .stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)
+                                    #endif
                             )
                     }
                 }
@@ -1140,5 +1154,3 @@ public struct SNSPreviewView: View {
         }
     }
 }
-
-#endif

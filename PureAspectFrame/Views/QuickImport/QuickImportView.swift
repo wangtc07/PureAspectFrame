@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 import SwiftData
 
@@ -71,7 +70,9 @@ public struct QuickImportView: View {
                     .background(.ultraThinMaterial)
             }
             .navigationTitle("快速導出")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 // 左側：關閉 / 返回圖示按鈕
                 ToolbarItem(placement: .cancellationAction) {
@@ -79,7 +80,7 @@ public struct QuickImportView: View {
                 }
                 
                 // 右側：噪點計算中 Loading + 進階微調 Icon + 直接導出 Icon
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .primaryAction) {
                     if isCalculatingGrain {
                         ProgressView()
                             .controlSize(.small)
@@ -104,6 +105,7 @@ public struct QuickImportView: View {
                     .accessibilityLabel("直接導出")
                 }
             }
+            #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
                 if let doc = selectedPresetItem.document {
                     let entry = PhotoEntry(
@@ -116,6 +118,23 @@ public struct QuickImportView: View {
                     EditorView(sourceImage: $sourceImage, initialExif: exifMetadata)
                 }
             }
+            #else
+            .sheet(isPresented: $showingFullEditor) {
+                Group {
+                    if let doc = selectedPresetItem.document {
+                        let entry = PhotoEntry(
+                            pixelSize: CGSize(width: sourceImage.width, height: sourceImage.height),
+                            exif: exifMetadata,
+                            cgImage: sourceImage
+                        )
+                        EditorView(session: EditSession(entries: [entry], document: doc))
+                    } else {
+                        EditorView(sourceImage: $sourceImage, initialExif: exifMetadata)
+                    }
+                }
+                .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+            }
+            #endif
             .sheet(isPresented: $showingShareSheet) {
                 ShareActivityView(activityItems: exportItems)
             }
@@ -237,7 +256,11 @@ public struct QuickImportView: View {
             VStack(spacing: 6) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        #if canImport(UIKit)
                         .fill(Color(uiColor: .secondarySystemBackground))
+                        #else
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        #endif
                     
                     if let thumb = thumbnailCache[preset.id] {
                         Image(decorative: thumb, scale: 1)
@@ -427,5 +450,3 @@ public struct QuickImportView: View {
         showingShareSheet = true
     }
 }
-
-#endif

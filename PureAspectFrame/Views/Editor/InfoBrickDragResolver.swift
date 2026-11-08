@@ -1,4 +1,3 @@
-#if os(iOS)
 import CoreGraphics
 import Foundation
 
@@ -211,5 +210,3 @@ enum InfoBrickDragResolver {
         return CGPoint(x: next.minX + itemSize.width / 2, y: next.midY)
     }
 }
-
-#endif
