@@ -57,6 +57,11 @@ public struct MacHomeView: View {
     @State private var newLensFocal: String = "50"
     @State private var newLensAperture: String = "1.4"
 
+    // 畫布模板新增與改名狀態
+    @State private var newTemplateName: String = ""
+    @State private var editingTemplateID: UUID?
+    @State private var editingTemplateName: String = ""
+
     @State private var isTargetedForDrop: Bool = false
 
     public init() {}
@@ -499,19 +504,18 @@ public struct MacHomeView: View {
     // MARK: - Templates Management (Task 8.7)
     private var templatesListView: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("已儲存的畫布模板 (\(templates.count))")
                     .font(.headline)
                 Spacer()
+                TextField("輸入新模板名稱（選填）", text: $newTemplateName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+                    .onSubmit {
+                        createDefaultMacTemplate()
+                    }
                 Button {
-                    let defaultDoc = FrameDocument()
-                    let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
-                    let tpl = FrameTemplate(
-                        name: "新畫布模板 \(templates.count + 1)",
-                        documentJSON: json
-                    )
-                    modelContext.insert(tpl)
-                    try? modelContext.save()
+                    createDefaultMacTemplate()
                 } label: {
                     Label("新增預設模板", systemImage: "plus")
                 }
@@ -523,34 +527,86 @@ public struct MacHomeView: View {
 
             List {
                 ForEach(templates) { template in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(template.name)
-                                .font(.headline)
-                            Text("建立時間：\(template.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        if editingTemplateID == template.id {
+                            TextField("模板名稱", text: $editingTemplateName)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(maxWidth: 280)
+                                .onSubmit {
+                                    commitMacTemplateRename(template)
+                                }
+                            Button("儲存") {
+                                commitMacTemplateRename(template)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            Button("取消") {
+                                editingTemplateID = nil
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Spacer()
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(template.name)
+                                    .font(.headline)
+                                Text("建立時間：\(template.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                editingTemplateID = template.id
+                                editingTemplateName = template.name
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("修改模板名稱")
+
+                            Button(role: .destructive) {
+                                modelContext.delete(template)
+                                try? modelContext.save()
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("刪除模板")
                         }
-                        Spacer()
-                        Button(role: .destructive) {
-                            modelContext.delete(template)
-                            try? modelContext.save()
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("刪除模板")
                     }
                     .padding(.vertical, 4)
                 }
             }
             .overlay {
                 if templates.isEmpty {
-                    Text("尚無儲存的模板（可在編輯器右上角選單將當前排版另存為新模板）")
+                    Text("尚無儲存的模板（可在編輯器右側面板或頂部選單將當前排版另存為新模板）")
                         .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    private func createDefaultMacTemplate() {
+        let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "新畫布模板 \(templates.count + 1)" : trimmed
+        let defaultDoc = FrameDocument()
+        let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
+        let tpl = FrameTemplate(
+            name: finalName,
+            documentJSON: json
+        )
+        modelContext.insert(tpl)
+        try? modelContext.save()
+        newTemplateName = ""
+    }
+
+    private func commitMacTemplateRename(_ template: FrameTemplate) {
+        let trimmed = editingTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            template.name = trimmed
+            try? modelContext.save()
+        }
+        editingTemplateID = nil
     }
 
     // MARK: - Manual Lenses Management (Task 8.7)

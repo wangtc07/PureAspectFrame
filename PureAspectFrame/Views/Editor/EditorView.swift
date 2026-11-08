@@ -146,10 +146,13 @@ public struct EditorView: View {
     #endif
     @State private var bottomChromeHeight: CGFloat = 0
     @State private var outputIsCalculating = false
+    @State private var newTemplateName: String = ""
+    @State private var editingTemplateID: UUID?
+    @State private var editingTemplateName: String = ""
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var savedTemplates: [FrameTemplate]
+    @Query(sort: \FrameTemplate.createdAt, order: .reverse) private var savedTemplates: [FrameTemplate]
 
     // MARK: - 主建構子
     public init(session: EditSession) {
@@ -691,34 +694,101 @@ public struct EditorView: View {
     private var templateManagementSheet: some View {
         NavigationStack {
             List {
-                Section("儲存目前設定") {
-                    Button("另存為新模板") {
-                        let template = FrameTemplate(
-                            name: "我的風格 \(Date().formatted(date: .numeric, time: .shortened))",
-                            documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8)
-                        )
-                        modelContext.insert(template)
-                        try? modelContext.save()
-                        showingTemplateSheet = false
+                Section("儲存目前設定為新模板") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("輸入模板名稱（選填，預設帶入時間）", text: $newTemplateName)
+                            .textFieldStyle(.roundedBorder)
+
+                        HStack {
+                            Spacer()
+                            Button("另存為新模板") {
+                                let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let finalName = trimmed.isEmpty
+                                    ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
+                                    : trimmed
+                                let template = FrameTemplate(
+                                    name: finalName,
+                                    documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8)
+                                )
+                                modelContext.insert(template)
+                                try? modelContext.save()
+                                newTemplateName = ""
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
 
                 if !savedTemplates.isEmpty {
-                    Section("已儲存的模板") {
+                    Section("已儲存的模板 (\(savedTemplates.count))") {
                         ForEach(savedTemplates) { template in
-                            HStack {
-                                Text(template.name)
-                                Spacer()
-                                Button("套用") {
-                                    session.edit { snapshot in
-                                        snapshot.apply(template: template.document)
+                            HStack(spacing: 8) {
+                                if editingTemplateID == template.id {
+                                    TextField("模板名稱", text: $editingTemplateName)
+                                        .textFieldStyle(.roundedBorder)
+                                        .onSubmit {
+                                            commitTemplateRename(template)
+                                        }
+                                    Button("儲存") {
+                                        commitTemplateRename(template)
                                     }
-                                    session.commit()
-                                    showingTemplateSheet = false
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    Button("取消") {
+                                        editingTemplateID = nil
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                } else {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(template.name)
+                                            .font(.body.weight(.medium))
+                                        Text(template.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        editingTemplateID = template.id
+                                        editingTemplateName = template.name
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.footnote)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help("修改模板名稱")
+                                    .accessibilityLabel("修改模板名稱")
+
+                                    Button("套用") {
+                                        session.edit { snapshot in
+                                            snapshot.apply(template: template.document)
+                                        }
+                                        session.commit()
+                                        showingTemplateSheet = false
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+
+                                    Button(role: .destructive) {
+                                        modelContext.delete(template)
+                                        try? modelContext.save()
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.footnote)
+                                            .foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help("刪除模板")
+                                    .accessibilityLabel("刪除模板")
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .font(.footnote)
                             }
+                        }
+                        .onDelete { indexSet in
+                            for index in indexSet {
+                                modelContext.delete(savedTemplates[index])
+                            }
+                            try? modelContext.save()
                         }
                     }
                 }
@@ -729,10 +799,25 @@ public struct EditorView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("關閉") { showingTemplateSheet = false }
+                    Button("關閉") {
+                        editingTemplateID = nil
+                        showingTemplateSheet = false
+                    }
                 }
             }
         }
         .presentationDetents([.medium, .large])
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 420)
+        #endif
+    }
+
+    private func commitTemplateRename(_ template: FrameTemplate) {
+        let trimmed = editingTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            template.name = trimmed
+            try? modelContext.save()
+        }
+        editingTemplateID = nil
     }
 }

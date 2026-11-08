@@ -12,13 +12,18 @@ public struct MacEditorInspectorView: View {
     @Binding var isCollapsed: Bool
     @Binding var currentLevel: EditorBottomLevel
 
+    @Environment(\.modelContext) private var modelContext
     @Query(sort: \ManualLens.createdAt, order: .reverse) private var manualLenses: [ManualLens]
+    @Query(sort: \FrameTemplate.createdAt, order: .reverse) private var savedTemplates: [FrameTemplate]
 
     @State private var expandedSections: Set<String> = ["photo"]
     @State private var borderEdgeLinks: [BorderRing.ID: BorderEdgeLinks] = [:]
     @State private var activeColorPickerBorderID: BorderRing.ID?
     @State private var showingBackgroundColorPicker: Bool = false
     @State private var signaturePickerItem: PhotosPickerItem?
+    @State private var newTemplateName: String = ""
+    @State private var editingTemplateID: UUID?
+    @State private var editingTemplateName: String = ""
 
     /// 新增資訊列時的優先插槽順序（最多可同時加入 8 個位置）
     private static let preferredInfoSlots: [InfoSlot] = [
@@ -98,6 +103,13 @@ public struct MacEditorInspectorView: View {
                 tooltip: "輸出尺寸與膠片顆粒"
             ) {
                 addOrFocusOutputSection()
+            }
+
+            toolStripButton(
+                icon: "square.grid.2x2",
+                tooltip: "畫布模板（新增／套用／修改名稱）"
+            ) {
+                ensurePanelOpen(expanding: "templates")
             }
 
             Spacer()
@@ -204,6 +216,9 @@ public struct MacEditorInspectorView: View {
 
                     // (5) 輸出尺寸與膠片顆粒
                     outputAccordionSection
+
+                    // (6) 畫布模板（新增自訂名稱、套用、修改名稱、刪除）
+                    templatesAccordionSection
                 }
                 .padding(.bottom, 24)
             }
@@ -1152,6 +1167,119 @@ public struct MacEditorInspectorView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Section 6: 畫布模板（支援輸入自訂名稱新增、一鍵套用、修改名稱與刪除）
+    private var templatesAccordionSection: some View {
+        let key = "templates"
+        return accordionContainer(
+            key: key,
+            title: "畫布模板",
+            subtitle: "\(savedTemplates.count) 組"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("將目前畫布儲存為新模板")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    TextField("輸入模板名稱（選填）", text: $newTemplateName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .onSubmit {
+                            saveCurrentAsTemplate()
+                        }
+
+                    matteActionButton(title: "新增模板", icon: "plus") {
+                        saveCurrentAsTemplate()
+                    }
+                    .frame(width: 82)
+                }
+
+                if !savedTemplates.isEmpty {
+                    Divider()
+                        .overlay(Color.primary.opacity(0.08))
+
+                    Text("已儲存的模板")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    VStack(spacing: 6) {
+                        ForEach(savedTemplates) { template in
+                            HStack(spacing: 6) {
+                                if editingTemplateID == template.id {
+                                    TextField("模板名稱", text: $editingTemplateName)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 12))
+                                        .onSubmit {
+                                            commitTemplateRename(template)
+                                        }
+
+                                    headerIconButton(icon: "checkmark", help: "確認名稱") {
+                                        commitTemplateRename(template)
+                                    }
+                                    headerIconButton(icon: "xmark", help: "取消") {
+                                        editingTemplateID = nil
+                                    }
+                                } else {
+                                    Text(template.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    headerIconButton(icon: "pencil", help: "修改模板名稱") {
+                                        editingTemplateID = template.id
+                                        editingTemplateName = template.name
+                                    }
+
+                                    matteOptionPill(title: "套用", isSelected: false) {
+                                        performImmediateEdit { snapshot in
+                                            snapshot.apply(template: template.document)
+                                        }
+                                    }
+                                    .frame(width: 44)
+
+                                    headerIconButton(icon: "trash", help: "刪除模板") {
+                                        modelContext.delete(template)
+                                        try? modelContext.save()
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(0.04))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveCurrentAsTemplate() {
+        let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty
+            ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
+            : trimmed
+        let template = FrameTemplate(
+            name: finalName,
+            documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8)
+        )
+        modelContext.insert(template)
+        try? modelContext.save()
+        newTemplateName = ""
+    }
+
+    private func commitTemplateRename(_ template: FrameTemplate) {
+        let trimmed = editingTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            template.name = trimmed
+            try? modelContext.save()
+        }
+        editingTemplateID = nil
     }
 
     // MARK: - 共用霧面 Accordion 區塊與控制元件（嚴禁玻璃疊玻璃、嚴禁雙層邊框）
