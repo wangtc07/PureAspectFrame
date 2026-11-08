@@ -99,8 +99,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .secondary)
                 }
-                .liquidGlassCircle(size: 44, ink: .secondary)
+                .buttonStyle(.chromePressable)
                 .accessibilityIdentifier("editor_level_cancel")
 
                 Spacer()
@@ -115,8 +116,9 @@ public struct EditorBottomBar: View {
                         Text("工具")
                             .font(.system(size: 15, weight: .medium))
                     }
+                    .liquidGlassCapsule(height: 44, ink: .primary)
                 }
-                .liquidGlassCapsule(height: 44, ink: .primary)
+                .buttonStyle(.chromePressable)
                 .accessibilityIdentifier("editor_open_tools")
 
                 Spacer()
@@ -127,8 +129,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .primary)
                 }
-                .liquidGlassCircle(size: 44, ink: .primary)
+                .buttonStyle(.chromePressable)
                 .accessibilityIdentifier("editor_level_commit")
             }
         }
@@ -319,8 +322,9 @@ public struct EditorBottomBar: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .bold))
+                    .liquidGlassCircle(size: 44, ink: .secondary)
             }
-            .liquidGlassCircle(size: 44, ink: .secondary)
+            .buttonStyle(.chromePressable)
             .accessibilityIdentifier("editor_level_cancel")
 
             Spacer()
@@ -337,8 +341,9 @@ public struct EditorBottomBar: View {
             } label: {
                 Image(systemName: "checkmark")
                     .font(.system(size: 16, weight: .bold))
+                    .liquidGlassCircle(size: 44, ink: .primary)
             }
-            .liquidGlassCircle(size: 44, ink: .primary)
+            .buttonStyle(.chromePressable)
             .accessibilityIdentifier("editor_level_commit")
         }
     }
@@ -419,8 +424,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .secondary)
                 }
-                .liquidGlassCircle(size: 44, ink: .secondary)
+                .buttonStyle(.chromePressable)
                 .accessibilityIdentifier("editor_level_cancel")
 
                 Spacer()
@@ -437,8 +443,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .primary)
                 }
-                .liquidGlassCircle(size: 44, ink: .primary)
+                .buttonStyle(.chromePressable)
                 .accessibilityIdentifier("editor_level_commit")
             }
         }
@@ -466,8 +473,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .secondary)
                 }
-                .liquidGlassCircle(size: 44, ink: .secondary)
+                .buttonStyle(.chromePressable)
 
                 Spacer()
 
@@ -481,8 +489,9 @@ public struct EditorBottomBar: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 16, weight: .bold))
+                        .liquidGlassCircle(size: 44, ink: .primary)
                 }
-                .liquidGlassCircle(size: 44, ink: .primary)
+                .buttonStyle(.chromePressable)
             }
         }
         .frame(minHeight: 140) // C 與 D 同高

@@ -211,15 +211,100 @@ public struct EditorView: View {
             let bottomPadding = max(keyboardInset, safeBottom)
             let topExtension = Self.topChromeHeight(safeTop: safeTop)
 
+            #if os(macOS)
+            HStack(spacing: 0) {
+                ZStack(alignment: .top) {
+                    Color(nsColor: .windowBackgroundColor)
+                        .ignoresSafeArea()
+
+                    VStack(spacing: 0) {
+                        Color.clear
+                            .frame(height: topExtension)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+
+                        ZStack(alignment: .bottom) {
+                            Group {
+                                if isShowingOutputPreview {
+                                    OutputPreviewView(
+                                        session: session,
+                                        reservedBottom: bottomChromeHeight + bottomPadding,
+                                        showsCalculatingVeil: $outputIsCalculating
+                                    )
+                                } else {
+                                    CanvasStageView(
+                                        session: session,
+                                        currentLevel: currentLevel,
+                                        isBottomPanelCollapsed: $isBottomPanelCollapsed,
+                                        reservedBottom: bottomChromeHeight + bottomPadding,
+                                        referenceLocked: false,
+                                        onConfirmCropOption: {
+                                            session.confirmOption()
+                                            currentLevel = .basic
+                                        }
+                                    )
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .zIndex(0)
+
+                    if isShowingOutputPreview, outputIsCalculating {
+                        OutputCalculatingVeil(
+                            screen: rootGeo.size,
+                            reservedBottom: bottomChromeHeight + bottomPadding
+                        )
+                        .zIndex(1)
+                    }
+
+                    VStack(spacing: 0) {
+                        topNavigationBar(safeTop: safeTop)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(2)
+
+                        Spacer(minLength: 0)
+                            .allowsHitTesting(false)
+
+                        EditorFilmstripView(session: session)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: EditorBottomChromeHeightKey.self,
+                                        value: proxy.size.height
+                                    )
+                                }
+                            }
+                            .padding(.bottom, bottomPadding)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .zIndex(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                MacEditorInspectorView(
+                    session: session,
+                    isCollapsed: $isBottomPanelCollapsed,
+                    currentLevel: $currentLevel
+                )
+            }
+            .ignoresSafeArea()
+            .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
+                guard abs(height - bottomChromeHeight) > 0.5 else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    bottomChromeHeight = height
+                }
+            }
+            #else
             ZStack(alignment: .top) {
                 // 背景色 (深色/淺色自適應)
-                #if canImport(UIKit)
                 Color(uiColor: .systemBackground)
                     .ignoresSafeArea()
-                #else
-                Color(nsColor: .windowBackgroundColor)
-                    .ignoresSafeArea()
-                #endif
 
                 VStack(spacing: 0) {
                     // 頂欄改畫在最上面一層。這裡先空出同樣高度，照片與畫布的座標跟以前一樣。
@@ -299,7 +384,6 @@ public struct EditorView: View {
                     bottomChromeHeight = height
                 }
             }
-            #if canImport(UIKit)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 applyKeyboardFrameNotification(note)
             }
@@ -313,9 +397,11 @@ public struct EditorView: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .onAppear {
+            #if os(iOS)
             if session.activeDraft == nil {
                 session.enter(.photo)
             }
+            #endif
         }
         .sheet(isPresented: $showingLayerSheet) {
             EditorLayerSheet(session: session) { ref in
@@ -474,6 +560,41 @@ public struct EditorView: View {
 
             Spacer()
 
+            #if os(macOS)
+            // macOS 頂部統一使用單層圓形玻璃按鈕（避免 Menu 與 Button 邊框與對齊不一致）
+            Button {
+                showingSNSPreview = true
+            } label: {
+                Image(systemName: "eye")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .help("SNS 貼文預覽")
+            .accessibilityLabel("預覽")
+
+            Button {
+                showingTemplateSheet = true
+            } label: {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .help("模板管理")
+            .accessibilityLabel("模板")
+
+            Button {
+                performExportAndShare()
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .help("導出高畫質圖片")
+            .accessibilityLabel("導出")
+            #else
             // 圖層按鈕 (打開圖層管理)
             Button {
                 showingLayerSheet = true
@@ -513,6 +634,7 @@ public struct EditorView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("更多選項")
             .accessibilityIdentifier("editor_menu_button")
+            #endif
 
             // 最右邊 V 按鈕：確認關閉，儲存目前編輯，但不導出
             Button {

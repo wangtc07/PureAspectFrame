@@ -170,7 +170,9 @@ public final class EditSession {
     }
 
     public func edit(_ update: (inout EditSnapshot) -> Void) {
-        guard activeDraft != nil else { return }
+        if activeDraft == nil {
+            activeDraft = ToolDraft(target: .photo, snapshot: committed)
+        }
         update(&activeDraft!.snapshot)
     }
 

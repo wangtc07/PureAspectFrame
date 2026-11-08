@@ -63,9 +63,16 @@
 ## 🛠️ 3. 技術架構與設計規範 (Tech Stack & Architecture)
 
 * **目標平台**：iOS 26.0+ 與 macOS 26.0+（不支援 visionOS）。
-* **介面外觀**：
-  - 原生 Apple **Liquid Glass** 透明玻璃質感（`LiquidGlassModifier.swift`）。
-  - 純白或深色背景自適應 Light / Dark Mode，**全 App 嚴禁使用漸層背景**。
+* **介面外觀與材質層級鐵律 (UI & Material Hierarchy Rules — 嚴格遵守)**：
+  1. **每次開發 UI 前必須先核對 `UIUX_SPEC.md` 第 6 節**：禁止未經確認直接將 iOS 底部抽屜 (`EditorBottomBar`) 套用至 macOS 桌面端。
+  2. **玻璃 vs. 一般霧面層級分離**：
+     - **最主要大 UI（第一層）**：僅限頂部懸浮導覽列圓形按鈕、macOS 最右側垂直工具細條 (Tool Strip)、首頁頂底主要浮動膠囊使用 **Liquid Glass** (`.liquidGlassCircle` / `.liquidGlassCapsule` / `.liquidGlass`)。
+     - **次要以下 UI（第二層與內部控制項）**：屬性面板、手風琴區塊、滑桿、數值框、分段膠囊等**一律使用一般霧面 (Matte Surface)**，嚴禁在面板內嵌套玻璃特效。
+  3. **禁止雙層按鈕 (No Double-Bezel on macOS)**：
+     - 在 macOS 上，任何自訂外觀的 `Button` 與 `Menu` **必須加上 `.buttonStyle(.plain)` 或 `.buttonStyle(.chromePressable)`**，且視覺修飾器必須掛載於 `label` 內部，嚴禁讓系統預設 `NSButton` 邊框與外層圓形玻璃同時出現（造成圓圈內包方框的雙層錯誤）。
+  4. **頂部工具列一致性**：
+     - 跨頁面（編輯器、快速導入、全螢幕預覽）之頂部工具列按鈕必須統一使用相同尺寸與材質之圓形玻璃按鈕，禁止混用系統預設藍色膠囊按鈕與自訂圓形按鈕。
+  5. **純白或深色背景自適應 Light / Dark Mode，全 App 嚴禁使用漸層背景**。
 * **資料持久化**：
   - SwiftData 原生框架：`ManualLens`（手動老鏡庫）、`FrameTemplate`（畫布模板）、`ArtworkRecord`（匯出歷史）。
 * **雙模式儲存策略**：

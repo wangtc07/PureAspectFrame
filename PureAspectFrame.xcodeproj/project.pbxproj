@@ -222,7 +222,7 @@
 		};
 		000000000000000500000000 /* PureAspectFrameMac */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = D71ED560309C23660033E89F /* Build configuration list */;
+			buildConfigurationList = D71ED560309C23660033E89F /* Build configuration list for PBXNativeTarget "PureAspectFrameMac" */;
 			buildPhases = (
 				000000000000000530000000 /* Sources */,
 				000000000000000540000000 /* Frameworks */,
@@ -717,7 +717,7 @@
 			};
 			name = Release;
 		};
-		D71ED55C309C233C0033E89F /* Debug configuration */ = {
+		D71ED55C309C233C0033E89F /* Debug configuration for PBXNativeTarget "PureAspectFrameMac" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -752,7 +752,7 @@
 			};
 			name = Debug;
 		};
-		D71ED55D309C233C0033E89F /* Release configuration */ = {
+		D71ED55D309C233C0033E89F /* Release configuration for PBXNativeTarget "PureAspectFrameMac" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -829,11 +829,11 @@
 			);
 			defaultConfigurationName = Release;
 		};
-		D71ED560309C23660033E89F /* Build configuration list */ = {
+		D71ED560309C23660033E89F /* Build configuration list for PBXNativeTarget "PureAspectFrameMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				D71ED55C309C233C0033E89F /* Debug configuration */,
-				D71ED55D309C233C0033E89F /* Release configuration */,
+				D71ED55C309C233C0033E89F /* Debug configuration for PBXNativeTarget "PureAspectFrameMac" */,
+				D71ED55D309C233C0033E89F /* Release configuration for PBXNativeTarget "PureAspectFrameMac" */,
 			);
 			defaultConfigurationName = Release;
 		};

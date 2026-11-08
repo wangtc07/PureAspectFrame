@@ -56,7 +56,7 @@ public struct QuickImportView: View {
     }
     
     public var body: some View {
-        NavigationStack {
+        ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 // MARK: - 1. 主預覽區（支援自由雙指縮放、雙擊放大與拖曳平移）
                 mainPreviewStage
@@ -69,42 +69,58 @@ public struct QuickImportView: View {
                     .padding(.bottom, 12)
                     .background(.ultraThinMaterial)
             }
-            .navigationTitle("快速導出")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                // 左側：關閉 / 返回圖示按鈕
-                ToolbarItem(placement: .cancellationAction) {
-                    CloseToolbarButton { dismiss() }
+
+            // 頂部統一圓形玻璃導覽列（與 EditorView 100% 視覺一致，消除系統預設藍色按鈕不一致問題）
+            HStack(spacing: 12) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
                 }
-                
-                // 右側：噪點計算中 Loading + 進階微調 Icon + 直接導出 Icon
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if isCalculatingGrain {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.primary)
-                            .padding(.trailing, 2)
-                    }
-                    
-                    Button {
-                        showingFullEditor = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .accessibilityLabel("進階微調")
-                    
-                    Button {
-                        performQuickExport()
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .accessibilityLabel("直接導出")
+                .buttonStyle(.chromePressable)
+                .accessibilityLabel("關閉")
+
+                Spacer()
+
+                Text("快速導出")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .liquidGlassCapsule(height: 36, horizontalPadding: 16, ink: .primary, interactive: false)
+
+                Spacer()
+
+                if isCalculatingGrain {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.primary)
+                        .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
                 }
+
+                Button {
+                    showingFullEditor = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .semibold))
+                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+                }
+                .buttonStyle(.chromePressable)
+                .accessibilityLabel("進階微調")
+
+                Button {
+                    performQuickExport()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+                }
+                .buttonStyle(.chromePressable)
+                .accessibilityLabel("直接導出")
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+        }
             #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
                 if let doc = selectedPresetItem.document {
@@ -154,7 +170,6 @@ public struct QuickImportView: View {
                     }
                 }
             }
-        }
     }
     
     // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
