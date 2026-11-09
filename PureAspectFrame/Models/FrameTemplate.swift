@@ -22,6 +22,10 @@ public final class FrameTemplate {
     /// v3 文件 JSON（Optional 以利 SwiftData 輕量遷移）
     public var documentJSON: String?
     
+    /// 儲存模板時的預覽小圖（長邊約 200~300px JPEG）
+    @Attribute(.externalStorage)
+    public var previewImageData: Data?
+
     public var isBuiltIn: Bool
     public var createdAt: Date
     
@@ -37,6 +41,7 @@ public final class FrameTemplate {
         splitSettings: SplitSettings = SplitSettings(),
         documentJSON: String? = nil,
         document: FrameDocument? = nil,
+        previewImageData: Data? = nil,
         isBuiltIn: Bool = false,
         createdAt: Date = Date()
     ) {
@@ -58,6 +63,7 @@ public final class FrameTemplate {
             self.documentJSON = documentJSON
         }
         
+        self.previewImageData = previewImageData
         self.isBuiltIn = isBuiltIn
         self.createdAt = createdAt
     }

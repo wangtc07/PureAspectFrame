@@ -43,8 +43,7 @@ public struct QuickImportPresetItem: Identifiable, Hashable, Sendable {
     @MainActor
     public static func availablePresets(savedTemplates: [FrameTemplate]) -> [QuickImportPresetItem] {
         var result: [QuickImportPresetItem] = [
-            .original,
-            .defaultPreset()
+            .original
         ]
         for template in savedTemplates {
             result.append(.fromTemplate(template))
@@ -236,5 +235,28 @@ public nonisolated enum QuickImportRendering {
             exif: exif
         )
         return ImageRendererService.render(scene: scene, photo: photo, scale: 1.0, drawGuides: false, finishedPhoto: nil)
+    }
+
+    /// 為畫布模板生成實際照片效果的預覽縮圖 Data（長邊 240px JPEG）
+    @MainActor
+    public static func generateTemplatePreviewData(
+        document: FrameDocument,
+        photo: CGImage? = nil,
+        exif: ExifMetadata? = nil,
+        maxDimension: CGFloat = 240
+    ) -> Data? {
+        let sourcePhoto = photo ?? DemoImageProvider.makeDemoImage(width: 800, height: 533)
+        let size = CGSize(width: sourcePhoto.width, height: sourcePhoto.height)
+        let scene = FrameScene(
+            document: document,
+            photoPixelSize: size,
+            crop: .identity,
+            pixels: .longEdge(Int(maxDimension)),
+            exif: exif
+        )
+        guard let rendered = ImageRendererService.render(scene: scene, photo: sourcePhoto, scale: 1.0, drawGuides: false, finishedPhoto: nil) else {
+            return nil
+        }
+        return ArtworkImageCacheService.makeJPEG(from: rendered, maxDimension: maxDimension, compressionQuality: 0.85)
     }
 }

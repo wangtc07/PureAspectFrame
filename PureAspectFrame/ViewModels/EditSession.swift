@@ -45,6 +45,10 @@ public final class EditSession {
         activeDraft?.snapshot.document ?? committed.document
     }
 
+    public var currentEntry: PhotoEntry? {
+        entries.first(where: { $0.id == selectedPhotoID }) ?? entries.first
+    }
+
     public var displayedScene: FrameScene {
         let entry = entries.first(where: { $0.id == selectedPhotoID }) ?? entries.first
         let size = entry?.pixelSize ?? CGSize(width: 1920, height: 1080)

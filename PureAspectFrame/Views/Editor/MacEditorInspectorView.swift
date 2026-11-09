@@ -1264,9 +1264,15 @@ public struct MacEditorInspectorView: View {
         let finalName = trimmed.isEmpty
             ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
             : trimmed
+        let previewData = QuickImportRendering.generateTemplatePreviewData(
+            document: session.displayedDocument,
+            photo: session.currentEntry?.cgImage,
+            exif: session.currentEntry?.exif
+        )
         let template = FrameTemplate(
             name: finalName,
-            documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8)
+            documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8),
+            previewImageData: previewData
         )
         modelContext.insert(template)
         try? modelContext.save()

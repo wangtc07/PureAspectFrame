@@ -1,10 +1,14 @@
 import SwiftUI
 import SwiftData
 
-/// 快速導入模式視圖（選取照片後直接預覽，支援無預設秒開、雙階段噪點非同步預覽、自由縮放拖曳、純圖示工具列與下方膠卷縮圖）
+/// 快速導入模式視圖（選取照片後直接預覽，支援單張/多張批次切換、無預設秒開、雙階段噪點非同步預覽、自由縮放拖曳、純圖示工具列與下方膠卷縮圖）
 public struct QuickImportView: View {
     @Binding var sourceImage: CGImage
     var exifMetadata: ExifMetadata
+    
+    // 多張相片批次支援
+    var batchEntries: [PhotoEntry] = []
+    @State private var currentBatchIndex: Int = 0
     
     @Query private var savedTemplates: [FrameTemplate]
     
@@ -39,6 +43,7 @@ public struct QuickImportView: View {
     public init(sourceImage: Binding<CGImage>, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
         self._sourceImage = sourceImage
         self.exifMetadata = exifMetadata
+        self.batchEntries = []
         self.initialPreset = initialPreset
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
@@ -48,10 +53,42 @@ public struct QuickImportView: View {
     public init(sourceImage: CGImage, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
         self._sourceImage = .constant(sourceImage)
         self.exifMetadata = exifMetadata
+        self.batchEntries = []
         self.initialPreset = initialPreset
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
+    }
+    
+    public init(entries: [PhotoEntry], initialPreset: QuickImportPresetItem? = nil) {
+        let first = entries.first
+        let cg = first?.cgImage ?? DemoImageProvider.makeDemoImage()
+        let exif = first?.exif ?? ExifMetadata()
+        self._sourceImage = .constant(cg)
+        self.exifMetadata = exif
+        self.batchEntries = entries
+        self.initialPreset = initialPreset
+        if let initialPreset {
+            self._selectedPresetItem = State(initialValue: initialPreset)
+        }
+    }
+    
+    private var isBatchMode: Bool {
+        batchEntries.count > 1
+    }
+    
+    private var activeSourceImage: CGImage {
+        if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count, let cg = batchEntries[currentBatchIndex].cgImage {
+            return cg
+        }
+        return sourceImage
+    }
+    
+    private var activeExif: ExifMetadata {
+        if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count {
+            return batchEntries[currentBatchIndex].exif ?? ExifMetadata()
+        }
+        return exifMetadata
     }
     
     /// 當前是否處於放大狀態
@@ -72,7 +109,7 @@ public struct QuickImportView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(stageColor)
                 
-                // MARK: - 2. 下方膠卷預覽小圖列（左右滑動選擇，長按查看匯出設定）
+                // MARK: - 2. 下方膠卷滾動列
                 bottomFilmstripBar
                     .padding(.top, 10)
                     .padding(.bottom, 12)
@@ -93,7 +130,7 @@ public struct QuickImportView: View {
 
                 Spacer()
 
-                Text("快速導出")
+                Text(isBatchMode ? "快速導出 (\(currentBatchIndex + 1)/\(batchEntries.count))" : "快速導出")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
                     .liquidGlassCapsule(height: 36, horizontalPadding: 16, ink: .primary, interactive: false)
@@ -132,32 +169,12 @@ public struct QuickImportView: View {
         }
             #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
-                if let doc = selectedPresetItem.document {
-                    let entry = PhotoEntry(
-                        pixelSize: CGSize(width: sourceImage.width, height: sourceImage.height),
-                        exif: exifMetadata,
-                        cgImage: sourceImage
-                    )
-                    EditorView(session: EditSession(entries: [entry], document: doc))
-                } else {
-                    EditorView(sourceImage: $sourceImage, initialExif: exifMetadata)
-                }
+                fullEditorDestination
             }
             #else
             .sheet(isPresented: $showingFullEditor) {
-                Group {
-                    if let doc = selectedPresetItem.document {
-                        let entry = PhotoEntry(
-                            pixelSize: CGSize(width: sourceImage.width, height: sourceImage.height),
-                            exif: exifMetadata,
-                            cgImage: sourceImage
-                        )
-                        EditorView(session: EditSession(entries: [entry], document: doc))
-                    } else {
-                        EditorView(sourceImage: $sourceImage, initialExif: exifMetadata)
-                    }
-                }
-                .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+                fullEditorDestination
+                    .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
             }
             #endif
             .sheet(isPresented: $showingShareSheet) {
@@ -167,19 +184,35 @@ public struct QuickImportView: View {
                 if let initial = initialPreset, initial != .original {
                     selectPreset(initial)
                 } else if previewImages.isEmpty {
-                    previewImages = [sourceImage]
+                    renderCurrentPreview()
                 }
             }
-            .task(id: "\(ObjectIdentifier(sourceImage))") {
+            .task(id: "\(ObjectIdentifier(activeSourceImage))") {
                 // 非同步產生下方膠卷小縮圖（長邊 160px 極速渲染）
                 for preset in availablePresets {
                     if thumbnailCache[preset.id] == nil {
-                        if let thumb = QuickImportRendering.thumbnail(for: preset, photo: sourceImage, exif: exifMetadata, maxDimension: 160) {
+                        if let thumb = QuickImportRendering.thumbnail(for: preset, photo: activeSourceImage, exif: activeExif, maxDimension: 160) {
                             thumbnailCache[preset.id] = thumb
                         }
                     }
                 }
             }
+    }
+    
+    // MARK: - 微調編輯目的地
+    @ViewBuilder
+    private var fullEditorDestination: some View {
+        let doc = selectedPresetItem.document ?? FrameDocument()
+        if isBatchMode {
+            EditorView(session: EditSession(entries: batchEntries, document: doc))
+        } else {
+            let entry = PhotoEntry(
+                pixelSize: CGSize(width: activeSourceImage.width, height: activeSourceImage.height),
+                exif: activeExif,
+                cgImage: activeSourceImage
+            )
+            EditorView(session: EditSession(entries: [entry], document: doc))
+        }
     }
     
     // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
@@ -198,35 +231,32 @@ public struct QuickImportView: View {
                     ProgressView()
                 } else {
                     HStack(spacing: 12) {
-                        ForEach(Array(previewImages.enumerated()), id: \.offset) { _, image in
-                            Image(decorative: image, scale: 1)
+                        ForEach(Array(previewImages.enumerated()), id: \.offset) { index, slice in
+                            Image(decorative: slice, scale: 1.0)
                                 .resizable()
                                 .scaledToFit()
-                                .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
+                                .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
                         }
                     }
-                    .padding(16)
-                    .frame(maxWidth: max(10, geo.size.width - 32), maxHeight: max(10, geo.size.height - 32))
-                    .scaleEffect(stageZoomScale, anchor: .center)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaleEffect(stageZoomScale)
                     .offset(stageZoomOffset)
-                    .simultaneousGesture(stageZoomGesture)
-                    .onTapGesture(count: 2) {
-                        resetStageZoom()
-                    }
+                    .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomScale)
+                    .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomOffset)
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
         }
     }
     
-    // MARK: - 整體預覽縮放與拖曳手勢（對齊編輯時 CanvasStageView 手感）
+    // MARK: - 自由平移與縮放手勢（雙指放大 + 自由拖曳）
     private var stageZoomGesture: some Gesture {
         SimultaneousGesture(
             MagnificationGesture()
                 .onChanged { val in
-                    let newScale = stageBaseScale * val
-                    stageZoomScale = max(0.4, min(5.0, newScale))
+                    let delta = val
+                    let newScale = stageBaseScale * delta
+                    stageZoomScale = min(max(newScale, 0.5), 5.0)
                 }
                 .onEnded { _ in
                     stageBaseScale = stageZoomScale
@@ -262,12 +292,79 @@ public struct QuickImportView: View {
     private var bottomFilmstripBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
-                ForEach(availablePresets) { preset in
-                    presetThumbnailCard(preset)
+                if isBatchMode {
+                    // 多張相片時：顯示相片切換列
+                    ForEach(Array(batchEntries.enumerated()), id: \.offset) { index, entry in
+                        batchPhotoCard(index: index, entry: entry)
+                    }
+                } else {
+                    // 單張相片時：顯示模板預設項目切換列
+                    ForEach(availablePresets) { preset in
+                        presetThumbnailCard(preset)
+                    }
                 }
             }
             .padding(.horizontal, 16)
         }
+    }
+    
+    // MARK: - 批次相片切換縮圖卡片
+    @ViewBuilder
+    private func batchPhotoCard(index: Int, entry: PhotoEntry) -> some View {
+        let isSelected = currentBatchIndex == index
+        
+        Button {
+            switchToBatchPhoto(index: index)
+        } label: {
+            VStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        #if canImport(UIKit)
+                        .fill(Color(uiColor: .secondarySystemBackground))
+                        #else
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        #endif
+                    
+                    if let cg = entry.cgImage {
+                        Image(decorative: cg, scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 60, height: 60)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    
+                    // 序號標記
+                    Text("\(index + 1)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.65))
+                        .clipShape(Capsule())
+                        .padding(3)
+                }
+                .frame(width: 60, height: 60)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.12),
+                            lineWidth: isSelected ? 2.5 : 0.6
+                        )
+                }
+                .shadow(
+                    color: isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
+                    radius: 5, x: 0, y: 2
+                )
+                
+                Text("相片 \(index + 1)")
+                    .font(.caption2)
+                    .fontWeight(isSelected ? .bold : .medium)
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
     }
     
     // MARK: - 預設縮圖卡片（包含長按 ContextMenu 查看匯出設定）
@@ -288,13 +385,13 @@ public struct QuickImportView: View {
                         #endif
                     
                     if let thumb = thumbnailCache[preset.id] {
-                        Image(decorative: thumb, scale: 1)
+                        Image(decorative: thumb, scale: 1.0)
                             .resizable()
                             .scaledToFit()
-                            .padding(6)
+                            .padding(4)
                     } else {
                         ProgressView()
-                            .controlSize(.mini)
+                            .controlSize(.small)
                     }
                 }
                 .frame(width: 64, height: 78)
@@ -348,43 +445,59 @@ public struct QuickImportView: View {
         }
     }
     
-    // MARK: - 切換預設與雙階段漸進式渲染邏輯
-    private func selectPreset(_ preset: QuickImportPresetItem) {
-        guard preset.id != selectedPresetItem.id else { return }
-        
-        selectedPresetItem = preset
-        grainTask?.cancel()
-        
-        // 切換預設時還原主預覽縮放位置
+    // MARK: - 切換相片
+    private func switchToBatchPhoto(index: Int) {
+        guard index >= 0, index < batchEntries.count, index != currentBatchIndex else { return }
+        currentBatchIndex = index
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             stageZoomScale = 1.0
             stageBaseScale = 1.0
             stageZoomOffset = .zero
             stageBaseOffset = .zero
         }
+        renderCurrentPreview()
+    }
+    
+    // MARK: - 切換預設與雙階段漸進式渲染邏輯
+    private func selectPreset(_ preset: QuickImportPresetItem) {
+        selectedPresetItem = preset
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            stageZoomScale = 1.0
+            stageBaseScale = 1.0
+            stageZoomOffset = .zero
+            stageBaseOffset = .zero
+        }
+        renderCurrentPreview()
+    }
+    
+    private func renderCurrentPreview() {
+        grainTask?.cancel()
+        let photo = activeSourceImage
+        let exif = activeExif
         
-        if preset.isOriginal {
-            previewImages = [sourceImage]
+        if selectedPresetItem.isOriginal {
+            previewImages = [photo]
             isCalculatingGrain = false
             return
         }
         
-        guard let doc = preset.document else { return }
+        guard let doc = selectedPresetItem.document else {
+            previewImages = [photo]
+            isCalculatingGrain = false
+            return
+        }
         
         // 階段 1：秒開快速幾何切片（無噪點，10ms 內完成）
         previewImages = QuickImportRendering.fastSlices(
             document: doc,
-            photo: sourceImage,
-            exif: exifMetadata
+            photo: photo,
+            exif: exif
         )
         
         // 階段 2：若有開啟噪點，啟動背景任務計算，完成後平滑替換且絕不重設縮放位置
         let grain = doc.output.effectiveFilmGrain
         if grain.isOn && grain.strength > 0.5 {
             isCalculatingGrain = true
-            let photo = sourceImage
-            let exif = exifMetadata
-            
             grainTask = Task.detached(priority: .userInitiated) {
                 let grainedSlices = QuickImportRendering.slices(
                     document: doc,
@@ -394,7 +507,6 @@ public struct QuickImportView: View {
                 
                 if !Task.isCancelled {
                     await MainActor.run {
-                        // 僅更新影像，嚴格保留使用者當前縮放與平移位置 (stageZoomScale & stageZoomOffset)
                         self.previewImages = grainedSlices
                         self.isCalculatingGrain = false
                     }
@@ -421,29 +533,35 @@ public struct QuickImportView: View {
     
     // MARK: - 快速導出動作 (Quick Export)
     private func performQuickExport() {
+        if isBatchMode {
+            performBatchExport()
+            return
+        }
+        
+        let photo = activeSourceImage
+        let exif = activeExif
         let slices: [CGImage]
         if selectedPresetItem.isOriginal {
-            slices = [sourceImage]
+            slices = [photo]
         } else if let doc = selectedPresetItem.document {
-            // 若背景噪點仍在計算中或尚未產出，同步取得最終成品質感
             if isCalculatingGrain || previewImages.isEmpty {
-                slices = QuickImportRendering.slices(document: doc, photo: sourceImage, exif: exifMetadata)
+                slices = QuickImportRendering.slices(document: doc, photo: photo, exif: exif)
             } else {
                 slices = previewImages
             }
         } else {
-            slices = [sourceImage]
+            slices = [photo]
         }
         
         let urls = slices.compactMap { image in
-            try? ExportShareService.writeShareJPEG(image: image, exif: exifMetadata)
+            try? ExportShareService.writeShareJPEG(image: image, exif: exif)
         }
         guard let first = urls.first, let fullData = try? Data(contentsOf: first) else { return }
         exportItems = urls
         
-        let sourceData = ArtworkImageCacheService.makeJPEG(from: sourceImage, maxDimension: 2560, compressionQuality: 0.85)
-        let thumbData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? sourceImage, maxDimension: 512, compressionQuality: 0.8) ?? fullData
-        let previewData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? sourceImage, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+        let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
+        let thumbData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? photo, maxDimension: 512, compressionQuality: 0.8) ?? fullData
+        let previewData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? photo, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
         
         let docJSON: String?
         if let doc = selectedPresetItem.document, let data = try? JSONEncoder().encode(doc) {
@@ -453,14 +571,14 @@ public struct QuickImportView: View {
         }
         
         let exifJSON: String?
-        if let data = try? JSONEncoder().encode(exifMetadata) {
+        if let data = try? JSONEncoder().encode(exif) {
             exifJSON = String(data: data, encoding: .utf8)
         } else {
             exifJSON = nil
         }
         
         let record = ArtworkRecord(
-            title: exifMetadata.cameraDisplayString.isEmpty ? "快速導出" : exifMetadata.cameraDisplayString,
+            title: exif.cameraDisplayString.isEmpty ? "快速導出" : exif.cameraDisplayString,
             storagePolicy: .fullImage,
             thumbnailData: thumbData,
             previewImageData: previewData,
@@ -470,16 +588,69 @@ public struct QuickImportView: View {
             diskSizeBytes: Int64(fullData.count + (sourceData?.count ?? 0) + thumbData.count)
         )
         record.exifJSON = exifJSON
-        
         modelContext.insert(record)
+        try? modelContext.save()
 
         #if os(macOS)
-        // macOS：直接寫入預設導出目錄或彈出 Finder 選擇，徹底刪除 ShareActivityView 彈窗
-        let written = ExportDirectoryService.shared.saveExportedImages(slices, exif: exifMetadata)
+        let written = ExportDirectoryService.shared.saveExportedImages(slices, exif: exif)
         if !written.isEmpty {
             ExportDirectoryService.shared.revealInFinder(urls: written)
         }
         #else
+        showingShareSheet = true
+        #endif
+    }
+    
+    private func performBatchExport() {
+        var allRenderedSlices: [CGImage] = []
+        let doc = selectedPresetItem.document
+        
+        for entry in batchEntries {
+            guard let photo = entry.cgImage else { continue }
+            let exif = entry.exif
+            let slices: [CGImage]
+            if selectedPresetItem.isOriginal || doc == nil {
+                slices = [photo]
+            } else {
+                slices = QuickImportRendering.slices(document: doc!, photo: photo, exif: exif)
+            }
+            allRenderedSlices.append(contentsOf: slices)
+            
+            // 寫入 ArtworkRecord
+            if let firstSlice = slices.first {
+                let fullData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9) ?? Data()
+                let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
+                let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
+                let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+                
+                let docJSON = doc.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+                let exifJSON = (try? JSONEncoder().encode(exif)).flatMap { String(data: $0, encoding: .utf8) }
+                
+                let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
+                let record = ArtworkRecord(
+                    title: displayTitle,
+                    storagePolicy: .fullImage,
+                    thumbnailData: thumbData,
+                    previewImageData: previewData,
+                    exportedImageData: fullData,
+                    sourceImageData: sourceData,
+                    documentJSON: docJSON,
+                    diskSizeBytes: Int64(fullData.count + (sourceData?.count ?? 0) + thumbData.count)
+                )
+                record.exifJSON = exifJSON
+                modelContext.insert(record)
+            }
+        }
+        try? modelContext.save()
+        
+        #if os(macOS)
+        let written = ExportDirectoryService.shared.saveExportedImages(allRenderedSlices, exif: nil, baseFilename: "BatchQuickExport")
+        if !written.isEmpty {
+            ExportDirectoryService.shared.revealInFinder(urls: written)
+        }
+        #else
+        let urls = allRenderedSlices.compactMap { try? ExportShareService.writeShareJPEG(image: $0, exif: nil) }
+        exportItems = urls
         showingShareSheet = true
         #endif
     }

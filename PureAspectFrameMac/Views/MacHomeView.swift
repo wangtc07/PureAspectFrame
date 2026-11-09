@@ -27,9 +27,23 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
 
 private struct QuickImportPayload: Identifiable {
     let id = UUID()
-    var image: CGImage
-    var exif: ExifMetadata
+    var entries: [PhotoEntry]
     var preset: QuickImportPresetItem? = nil
+
+    init(entries: [PhotoEntry], preset: QuickImportPresetItem? = nil) {
+        self.entries = entries
+        self.preset = preset
+    }
+
+    init(image: CGImage, exif: ExifMetadata, preset: QuickImportPresetItem? = nil) {
+        let entry = PhotoEntry(
+            pixelSize: CGSize(width: image.width, height: image.height),
+            exif: exif,
+            cgImage: image
+        )
+        self.entries = [entry]
+        self.preset = preset
+    }
 }
 
 public struct MacHomeView: View {
@@ -143,8 +157,7 @@ public struct MacHomeView: View {
         }
         .sheet(item: $quickImportPayload) { payload in
             QuickImportView(
-                sourceImage: payload.image,
-                exifMetadata: payload.exif,
+                entries: payload.entries,
                 initialPreset: payload.preset
             )
             .frame(minWidth: 860, idealWidth: 980, minHeight: 640, idealHeight: 720)
@@ -610,9 +623,11 @@ public struct MacHomeView: View {
         let finalName = trimmed.isEmpty ? "新畫布模板 \(templates.count + 1)" : trimmed
         let defaultDoc = FrameDocument()
         let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
+        let previewData = QuickImportRendering.generateTemplatePreviewData(document: defaultDoc)
         let tpl = FrameTemplate(
             name: finalName,
-            documentJSON: json
+            documentJSON: json,
+            previewImageData: previewData
         )
         modelContext.insert(tpl)
         try? modelContext.save()
@@ -736,30 +751,21 @@ public struct MacHomeView: View {
 
         if panel.runModal() == .OK {
             guard !panel.urls.isEmpty else { return }
-            if panel.urls.count == 1, let singleURL = panel.urls.first {
-                guard let data = try? Data(contentsOf: singleURL),
-                      let cg = ImageDecodingService.createOrientedCGImage(from: data) else { return }
+            var entries: [PhotoEntry] = []
+            for url in panel.urls {
+                guard let data = try? Data(contentsOf: url),
+                      let cg = ImageDecodingService.createOrientedCGImage(from: data) else { continue }
                 let exif = ExifParserService.parse(imageData: data)
-                quickImportPayload = QuickImportPayload(image: cg, exif: exif, preset: preset)
-            } else {
-                // 多選相片：建立批次 ArtworkEditSession 並直接套用該模板打開工作台
-                var entries: [PhotoEntry] = []
-                for url in panel.urls {
-                    guard let data = try? Data(contentsOf: url),
-                          let cg = ImageDecodingService.createOrientedCGImage(from: data) else { continue }
-                    let exif = ExifParserService.parse(imageData: data)
-                    let entry = PhotoEntry(
-                        pixelSize: CGSize(width: cg.width, height: cg.height),
-                        exif: exif,
-                        cgImage: cg
-                    )
-                    entries.append(entry)
-                }
-                guard !entries.isEmpty else { return }
-                let doc = preset.document ?? FrameDocument()
-                let session = EditSession(entries: entries, document: doc)
-                activeEditSession = session
+                let entry = PhotoEntry(
+                    pixelSize: CGSize(width: cg.width, height: cg.height),
+                    exif: exif,
+                    cgImage: cg
+                )
+                entries.append(entry)
             }
+            guard !entries.isEmpty else { return }
+            // 無論單張或多張：一律先進入快速導入預覽介面，使用者滿意直接導出，需要才點「進階微調」進入工作台
+            quickImportPayload = QuickImportPayload(entries: entries, preset: preset)
         }
     }
 
