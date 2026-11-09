@@ -23,26 +23,45 @@ public struct EditorLayerSheet: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            layerListContent
+                .navigationTitle("圖層")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            dismiss()
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(editMode == .active ? "完成排序" : "編輯排序") {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                editMode = (editMode == .active) ? .inactive : .active
+                            }
+                        }
+                        .fontWeight(editMode == .active ? .semibold : .regular)
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "圖層") {
                 dismiss()
-            } trailing: {
-                #if os(iOS)
-                CapsuleActionButton(
-                    editMode == .active ? "完成排序" : "編輯排序",
-                    style: editMode == .active ? .prominent : .secondary,
-                    height: 30
-                ) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        editMode = (editMode == .active) ? .inactive : .active
-                    }
-                }
-                #endif
             }
 
             Divider()
 
-            List {
+            layerListContent
+        }
+        .presentationDetents([.medium, .large])
+        .frame(minWidth: 380, minHeight: 360)
+        #endif
+    }
+
+    private var layerListContent: some View {
+        List {
                 if session.displayedDocument.output.isAdded {
                     HStack(spacing: 12) {
                         Image(systemName: "square.arrow.up")
@@ -105,11 +124,6 @@ public struct EditorLayerSheet: View {
             #else
             .listStyle(.inset)
             #endif
-        }
-        .presentationDetents([.medium, .large])
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 360)
-        #endif
     }
 
     private func deleteLayer(_ ref: LayerRef) {

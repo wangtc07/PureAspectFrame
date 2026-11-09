@@ -603,7 +603,9 @@ public struct CapsuleActionButton: View {
 public struct CloseToolbarButton: View {
     public var accessibilityLabel: String = "取消"
     public let action: () -> Void
+    #if os(macOS)
     @State private var isHovered: Bool = false
+    #endif
 
     public init(accessibilityLabel: String = "取消", action: @escaping () -> Void) {
         self.accessibilityLabel = accessibilityLabel
@@ -611,6 +613,7 @@ public struct CloseToolbarButton: View {
     }
 
     public var body: some View {
+        #if os(macOS)
         Button(action: action) {
             Image(systemName: "xmark")
                 .scaleEffect(isHovered ? 1.08 : 1.0)
@@ -619,13 +622,21 @@ public struct CloseToolbarButton: View {
         .buttonStyle(.chromePressable)
         .onHover { isHovered = $0 }
         .accessibilityLabel(accessibilityLabel)
+        #else
+        Button(action: action) {
+            Image(systemName: "xmark")
+        }
+        .accessibilityLabel(accessibilityLabel)
+        #endif
     }
 }
 
 public struct ConfirmToolbarButton: View {
     public var accessibilityLabel: String = "完成"
     public let action: () -> Void
+    #if os(macOS)
     @State private var isHovered: Bool = false
+    #endif
 
     public init(accessibilityLabel: String = "完成", action: @escaping () -> Void) {
         self.accessibilityLabel = accessibilityLabel
@@ -633,6 +644,7 @@ public struct ConfirmToolbarButton: View {
     }
 
     public var body: some View {
+        #if os(macOS)
         Button(action: action) {
             Image(systemName: "checkmark")
                 .scaleEffect(isHovered ? 1.08 : 1.0)
@@ -641,6 +653,12 @@ public struct ConfirmToolbarButton: View {
         .buttonStyle(.chromePressable)
         .onHover { isHovered = $0 }
         .accessibilityLabel(accessibilityLabel)
+        #else
+        Button(action: action) {
+            Image(systemName: "checkmark")
+        }
+        .accessibilityLabel(accessibilityLabel)
+        #endif
     }
 }
 

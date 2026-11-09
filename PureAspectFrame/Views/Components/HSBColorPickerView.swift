@@ -33,6 +33,25 @@ public struct HSBColorPickerView: View {
     }
     
     public var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            pickerContent
+                .navigationTitle("自訂顏色")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        .presentationDetents([.fraction(0.66), .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            syncRGBFromHSB()
+        }
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "自訂顏色") {
                 dismiss()
@@ -40,7 +59,18 @@ public struct HSBColorPickerView: View {
 
             Divider()
 
-            VStack(spacing: 16) {
+            pickerContent
+        }
+        .presentationDetents([.fraction(0.62), .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            syncRGBFromHSB()
+        }
+        #endif
+    }
+
+    private var pickerContent: some View {
+        VStack(spacing: 16) {
                 // MARK: - 1. 上方色彩預覽區塊（含右下角 Hex 輸入欄位）
                 ZStack(alignment: .bottomTrailing) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -170,12 +200,6 @@ public struct HSBColorPickerView: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
             .padding(.bottom, 12)
-        }
-        .presentationDetents([.fraction(0.62), .large])
-        .presentationDragIndicator(.visible)
-        .onAppear {
-            syncRGBFromHSB()
-        }
     }
     
     // MARK: - HSB 滑桿群組

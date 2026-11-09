@@ -1093,6 +1093,47 @@ struct UIWorkflowTests {
         FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context, userDefaults: isolatedDefaults)
         #expect(try context.fetch(fetchDesc).isEmpty)
     }
+
+    @Test func testQuickImportBatchTemplateStripUsesFirstPhotoAndDarkStageZone() {
+        let firstPhoto = DemoImageProvider.makeDarkDemoImage(width: 400, height: 300)
+        let secondPhoto = DemoImageProvider.makeBrightDemoImage(width: 600, height: 400)
+        var firstExif = ExifMetadata()
+        firstExif.make = "Leica"
+        firstExif.model = "M11"
+        var secondExif = ExifMetadata()
+        secondExif.make = "Sony"
+        secondExif.model = "A7R5"
+
+        let entry1 = PhotoEntry(pixelSize: CGSize(width: 400, height: 300), exif: firstExif, cgImage: firstPhoto)
+        let entry2 = PhotoEntry(pixelSize: CGSize(width: 600, height: 400), exif: secondExif, cgImage: secondPhoto)
+
+        // 1. 批次模式下，即使目前瀏覽第 2 張 (fallbackImage = secondPhoto)，模板縮圖仍必須固定取用第 1 張相片作為預覽來源
+        let batchSource = QuickImportView.templatePreviewSource(
+            entries: [entry1, entry2],
+            fallbackImage: secondPhoto,
+            fallbackExif: secondExif
+        )
+        #expect(batchSource.image.width == firstPhoto.width)
+        #expect(batchSource.image.height == firstPhoto.height)
+        #expect(batchSource.exif.make == "Leica")
+        #expect(batchSource.exif.model == "M11")
+
+        // 2. 單張模式下 (entries 為空)，應回傳單張圖片與 EXIF
+        let singleSource = QuickImportView.templatePreviewSource(
+            entries: [],
+            fallbackImage: secondPhoto,
+            fallbackExif: secondExif
+        )
+        #expect(singleSource.image.width == secondPhoto.width)
+        #expect(singleSource.exif.make == "Sony")
+
+        // 3. 僅多張批次 (>= 2) 才於深灰區域顯示獨立模板縮圖選擇列，單張不重複顯示
+        #expect(QuickImportView.showsBatchTemplateThumbnailStrip(forEntryCount: 0) == false)
+        #expect(QuickImportView.showsBatchTemplateThumbnailStrip(forEntryCount: 1) == false)
+        #expect(QuickImportView.showsBatchTemplateThumbnailStrip(forEntryCount: 2) == true)
+        #expect(QuickImportView.showsBatchTemplateThumbnailStrip(forEntryCount: 5) == true)
+        #expect(QuickImportView.batchTemplateStripBackgroundColor == BackgroundMode.stageDarkColor)
+    }
 }
 
 

@@ -25,6 +25,41 @@ public struct SettingsView: View {
     public init() {}
     
     public var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            settingsListContent
+                .navigationTitle("設定")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        .sheet(isPresented: $showingAddLens) {
+            NavigationStack {
+                addLensForm
+                    .navigationTitle("新增手動老鏡")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            CloseToolbarButton(accessibilityLabel: "關閉") {
+                                showingAddLens = false
+                            }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            ConfirmToolbarButton(accessibilityLabel: "儲存") {
+                                saveNewManualLens()
+                            }
+                            .disabled(lensName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+            }
+            .presentationDetents([.medium])
+        }
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "設定") {
                 dismiss()
@@ -32,7 +67,31 @@ public struct SettingsView: View {
 
             Divider()
 
-            List {
+            settingsListContent
+        }
+        .sheet(isPresented: $showingAddLens) {
+            VStack(spacing: 0) {
+                ChromeSheetHeader(title: "新增手動老鏡") {
+                    showingAddLens = false
+                } trailing: {
+                    CapsuleActionButton("儲存", style: .prominent, height: 32, isDisabled: lensName.trimmingCharacters(in: .whitespaces).isEmpty) {
+                        saveNewManualLens()
+                    }
+                }
+
+                Divider()
+
+                addLensForm
+            }
+            .presentationDetents([.medium])
+            .frame(minWidth: 400, minHeight: 300)
+        }
+        .frame(minWidth: 480, minHeight: 540)
+        #endif
+    }
+
+    private var settingsListContent: some View {
+        List {
                 // 1. 預設儲存方式（明確 2 種單選選項，Section Header 標註說明，徹底避免產生第 3 個無效選項列）
                 Section {
                     Button {
@@ -270,49 +329,36 @@ public struct SettingsView: View {
             #else
             .listStyle(.inset)
             #endif
-        }
-        .sheet(isPresented: $showingAddLens) {
-            VStack(spacing: 0) {
-                ChromeSheetHeader(title: "新增手動老鏡") {
-                    showingAddLens = false
-                } trailing: {
-                    CapsuleActionButton("儲存", style: .prominent, height: 32, isDisabled: lensName.trimmingCharacters(in: .whitespaces).isEmpty) {
-                        let f = Double(lensFocal) ?? 50
-                        let a = Double(lensAperture) ?? 1.4
-                        let lens = ManualLens(name: lensName, focalLength: f, maxAperture: a, brand: lensBrand)
-                        modelContext.insert(lens)
-                        try? modelContext.save()
-                        lensName = ""
-                        lensBrand = ""
-                        showingAddLens = false
-                    }
-                }
+    }
 
-                Divider()
-
-                Form {
-                    Section("老鏡資訊") {
-                        TextField("鏡頭名稱 (如 Summicron 35/2)", text: $lensName)
-                        TextField("焦距 (mm)", text: $lensFocal)
-                            #if os(iOS)
-                            .keyboardType(.numberPad)
-                            #endif
-                        TextField("最大光圈 (如 2.0)", text: $lensAperture)
-                            #if os(iOS)
-                            .keyboardType(.decimalPad)
-                            #endif
-                        TextField("品牌 / 卡口 (選填)", text: $lensBrand)
-                    }
-                }
-                .formStyle(.grouped)
+    private var addLensForm: some View {
+        Form {
+            Section("老鏡資訊") {
+                TextField("鏡頭名稱 (如 Summicron 35/2)", text: $lensName)
+                TextField("焦距 (mm)", text: $lensFocal)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                TextField("最大光圈 (如 2.0)", text: $lensAperture)
+                    #if os(iOS)
+                    .keyboardType(.decimalPad)
+                    #endif
+                TextField("品牌 / 卡口 (選填)", text: $lensBrand)
             }
-            .presentationDetents([.medium])
-            #if os(macOS)
-            .frame(minWidth: 400, minHeight: 300)
-            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 540)
-        #endif
+        .formStyle(.grouped)
+    }
+
+    private func saveNewManualLens() {
+        let trimmedName = lensName.trimmingCharacters(in: .whitespaces)
+        guard !trimmedName.isEmpty else { return }
+        let f = Double(lensFocal) ?? 50
+        let a = Double(lensAperture) ?? 1.4
+        let lens = ManualLens(name: trimmedName, focalLength: f, maxAperture: a, brand: lensBrand)
+        modelContext.insert(lens)
+        try? modelContext.save()
+        lensName = ""
+        lensBrand = ""
+        showingAddLens = false
     }
 }

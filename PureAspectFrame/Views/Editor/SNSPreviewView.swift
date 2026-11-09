@@ -559,6 +559,20 @@ public struct SNSPreviewView: View {
     }
     
     public var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            previewContent
+                .navigationTitle("SNS 發佈預覽")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "SNS 發佈預覽") {
                 dismiss()
@@ -566,7 +580,14 @@ public struct SNSPreviewView: View {
 
             Divider()
 
-            GeometryReader { geo in
+            previewContent
+        }
+        .frame(minWidth: 440, minHeight: 680)
+        #endif
+    }
+
+    private var previewContent: some View {
+        GeometryReader { geo in
                 let screenWidth = geo.size.width
                 VStack(spacing: 12) {
                     // 1. 平台切換分段選擇器
@@ -628,10 +649,6 @@ public struct SNSPreviewView: View {
             #else
             .background(Color(nsColor: .windowBackgroundColor))
             #endif
-        }
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 680)
-        #endif
     }
     
     // MARK: - 共用中性假頭像

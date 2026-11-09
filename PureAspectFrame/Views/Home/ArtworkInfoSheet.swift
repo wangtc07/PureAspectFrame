@@ -11,6 +11,20 @@ public struct ArtworkInfoSheet: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            infoListContent
+                .navigationTitle("作品資訊")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "作品資訊") {
                 dismiss()
@@ -18,7 +32,14 @@ public struct ArtworkInfoSheet: View {
 
             Divider()
 
-            List {
+            infoListContent
+        }
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
+    }
+
+    private var infoListContent: some View {
+        List {
                 // 1. 照片拍攝基本資訊
                 Section("拍攝基本資訊") {
                     let exif = record.exif
@@ -123,18 +144,14 @@ public struct ArtworkInfoSheet: View {
                         infoRow(title: "橫向切割", value: "\(split.count) 張切片", icon: "scissors")
                     }
 
-                    // 輸出解析度設定
-                    infoRow(title: "導出畫質", value: outputSizeTitle(doc.output.effectiveSize), icon: "arrow.down.circle")
-                }
+                // 輸出解析度設定
+                infoRow(title: "導出畫質", value: outputSizeTitle(doc.output.effectiveSize), icon: "arrow.down.circle")
             }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #else
-            .listStyle(.inset)
-            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 480)
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .listStyle(.inset)
         #endif
     }
 

@@ -730,6 +730,22 @@ public struct EditorView: View {
 
     // MARK: - 模板管理
     private var templateManagementSheet: some View {
+        #if os(iOS)
+        NavigationStack {
+            templateManagementListContent
+                .navigationTitle("模板管理")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        CloseToolbarButton(accessibilityLabel: "關閉") {
+                            editingTemplateID = nil
+                            showingTemplateSheet = false
+                        }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        #else
         VStack(spacing: 0) {
             ChromeSheetHeader(title: "模板管理") {
                 editingTemplateID = nil
@@ -738,115 +754,146 @@ public struct EditorView: View {
 
             Divider()
 
-            List {
-                Section("儲存目前設定為新模板") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("輸入模板名稱（選填，預設帶入時間）", text: $newTemplateName)
-                            .textFieldStyle(.roundedBorder)
+            templateManagementListContent
+        }
+        .presentationDetents([.medium, .large])
+        .frame(minWidth: 460, minHeight: 460)
+        #endif
+    }
 
-                        HStack {
-                            Spacer()
-                            CapsuleActionButton("另存為新模板", systemImage: "plus", style: .prominent) {
-                                let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let finalName = trimmed.isEmpty
-                                    ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
-                                    : trimmed
-                                let previewData = QuickImportRendering.generateTemplatePreviewData(
-                                    document: session.displayedDocument,
-                                    photo: session.currentEntry?.cgImage,
-                                    exif: session.currentEntry?.exif
-                                )
-                                let template = FrameTemplate(
-                                    name: finalName,
-                                    documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8),
-                                    previewImageData: previewData
-                                )
-                                modelContext.insert(template)
-                                try? modelContext.save()
-                                newTemplateName = ""
-                            }
+    private var templateManagementListContent: some View {
+        List {
+            Section("儲存目前設定為新模板") {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("輸入模板名稱（選填，預設帶入時間）", text: $newTemplateName)
+                        #if os(macOS)
+                        .textFieldStyle(.roundedBorder)
+                        #else
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.07))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+                        )
+                        #endif
+
+                    HStack {
+                        Spacer()
+                        CapsuleActionButton("另存為新模板", systemImage: "plus", style: .prominent) {
+                            let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let finalName = trimmed.isEmpty
+                                ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
+                                : trimmed
+                            let previewData = QuickImportRendering.generateTemplatePreviewData(
+                                document: session.displayedDocument,
+                                photo: session.currentEntry?.cgImage,
+                                exif: session.currentEntry?.exif
+                            )
+                            let template = FrameTemplate(
+                                name: finalName,
+                                documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8),
+                                previewImageData: previewData
+                            )
+                            modelContext.insert(template)
+                            try? modelContext.save()
+                            newTemplateName = ""
                         }
                     }
-                    .padding(.vertical, 4)
                 }
+                .padding(.vertical, 4)
+            }
 
-                if !savedTemplates.isEmpty {
-                    Section("已儲存的模板 (\(savedTemplates.count))") {
-                        ForEach(savedTemplates) { template in
-                            HStack(spacing: 10) {
-                                if editingTemplateID == template.id {
-                                    TextField("模板名稱", text: $editingTemplateName)
-                                        .textFieldStyle(.roundedBorder)
-                                        .onSubmit {
-                                            commitTemplateRename(template)
-                                        }
-                                    RowIconActionButton(systemName: "checkmark", tint: .accentColor, helpText: "儲存名稱") {
+            if !savedTemplates.isEmpty {
+                Section("已儲存的模板 (\(savedTemplates.count))") {
+                    ForEach(savedTemplates) { template in
+                        HStack(spacing: 10) {
+                            if editingTemplateID == template.id {
+                                TextField("模板名稱", text: $editingTemplateName)
+                                    #if os(macOS)
+                                    .textFieldStyle(.roundedBorder)
+                                    #else
+                                    .textFieldStyle(.plain)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.primary.opacity(0.07))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+                                    )
+                                    #endif
+                                    .onSubmit {
                                         commitTemplateRename(template)
                                     }
-                                    RowIconActionButton(systemName: "xmark", helpText: "取消") {
-                                        editingTemplateID = nil
-                                    }
-                                } else {
-                                    if let data = template.previewImageData,
-                                       let platformImg = PlatformImage(data: data),
-                                       let cgImg = platformImg.platformCGImage {
-                                        Image(decorative: cgImg, scale: 1.0)
-                                            .resizable()
-                                            .scaledToFit()
-                                            .frame(width: 44, height: 44)
-                                            .background(Color.primary.opacity(0.05))
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    }
+                                RowIconActionButton(systemName: "checkmark", tint: .accentColor, helpText: "儲存名稱") {
+                                    commitTemplateRename(template)
+                                }
+                                RowIconActionButton(systemName: "xmark", helpText: "取消") {
+                                    editingTemplateID = nil
+                                }
+                            } else {
+                                if let data = template.previewImageData,
+                                   let platformImg = PlatformImage(data: data),
+                                   let cgImg = platformImg.platformCGImage {
+                                    Image(decorative: cgImg, scale: 1.0)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 44, height: 44)
+                                        .background(Color.primary.opacity(0.05))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(template.name)
-                                            .font(.body.weight(.medium))
-                                        Text(template.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(template.name)
+                                        .font(.body.weight(.medium))
+                                    Text(template.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
 
-                                    Spacer()
+                                Spacer()
 
-                                    RowIconActionButton(systemName: "pencil", helpText: "修改模板名稱") {
-                                        editingTemplateID = template.id
-                                        editingTemplateName = template.name
-                                    }
+                                RowIconActionButton(systemName: "pencil", helpText: "修改模板名稱") {
+                                    editingTemplateID = template.id
+                                    editingTemplateName = template.name
+                                }
 
-                                    CapsuleActionButton("套用", style: .prominent, height: 32) {
-                                        session.edit { snapshot in
-                                            snapshot.apply(template: template.document)
-                                        }
-                                        session.commit()
-                                        showingTemplateSheet = false
+                                CapsuleActionButton("套用", style: .prominent, height: 32) {
+                                    session.edit { snapshot in
+                                        snapshot.apply(template: template.document)
                                     }
+                                    session.commit()
+                                    showingTemplateSheet = false
+                                }
 
-                                    RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除模板") {
-                                        modelContext.delete(template)
-                                        try? modelContext.save()
-                                    }
+                                RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除模板") {
+                                    modelContext.delete(template)
+                                    try? modelContext.save()
                                 }
                             }
-                            .padding(.vertical, 4)
                         }
-                        .onDelete { indexSet in
-                            for index in indexSet {
-                                modelContext.delete(savedTemplates[index])
-                            }
-                            try? modelContext.save()
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { indexSet in
+                        for index in indexSet {
+                            modelContext.delete(savedTemplates[index])
                         }
+                        try? modelContext.save()
                     }
                 }
             }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #else
-            .listStyle(.inset)
-            #endif
         }
-        .presentationDetents([.medium, .large])
-        #if os(macOS)
-        .frame(minWidth: 460, minHeight: 460)
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .listStyle(.inset)
         #endif
     }
 

@@ -77,8 +77,27 @@ public struct QuickImportView: View {
     }
     
     private var isBatchMode: Bool {
-        batchEntries.count > 1
+        Self.showsBatchTemplateThumbnailStrip(forEntryCount: batchEntries.count)
     }
+
+    public static func showsBatchTemplateThumbnailStrip(forEntryCount count: Int) -> Bool {
+        count > 1
+    }
+
+    public static let batchTemplateStripBackgroundColor: Color = BackgroundMode.stageDarkColor
+
+    public static func templatePreviewSource(
+        entries: [PhotoEntry],
+        fallbackImage: CGImage,
+        fallbackExif: ExifMetadata
+    ) -> (image: CGImage, exif: ExifMetadata) {
+        if let first = entries.first, let cg = first.cgImage {
+            return (cg, first.exif ?? fallbackExif)
+        }
+        return (fallbackImage, fallbackExif)
+    }
+
+    @State private var cachedThumbnailSourceID: ObjectIdentifier? = nil
     
     private var activeSourceImage: CGImage {
         if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count, let cg = batchEntries[currentBatchIndex].cgImage {
@@ -105,14 +124,26 @@ public struct QuickImportView: View {
     }
     
     public var body: some View {
+        let templateSource = Self.templatePreviewSource(
+            entries: batchEntries,
+            fallbackImage: sourceImage,
+            fallbackExif: exifMetadata
+        )
+        let templateTaskID = "\(ObjectIdentifier(templateSource.image))|\(availablePresets.map(\.id).joined(separator: ","))"
+
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 // MARK: - 1. 主預覽區（支援自由雙指縮放、雙擊放大與拖曳平移）
                 mainPreviewStage
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(stageColor)
+
+                // MARK: - 2. 多張批次模式：模板小圖預覽列置於深灰區域（以第一張相片生成縮圖）
+                if isBatchMode {
+                    batchTemplateStrip
+                }
                 
-                // MARK: - 2. 下方膠卷滾動列
+                // MARK: - 3. 下方膠卷滾動列（淺灰色毛玻璃區：多張顯示相片列，單張顯示模板列）
                 bottomFilmstripBar
                     .padding(.top, 10)
                     .padding(.bottom, 12)
@@ -200,11 +231,21 @@ public struct QuickImportView: View {
                     renderCurrentPreview()
                 }
             }
-            .task(id: "\(ObjectIdentifier(activeSourceImage))") {
-                // 非同步產生下方膠卷小縮圖（長邊 160px 極速渲染）
+            .task(id: templateTaskID) {
+                // 非同步產生模板小縮圖（多張批次固定使用第一張相片渲染，長邊 160px 極速渲染）
+                let currentSourceID = ObjectIdentifier(templateSource.image)
+                if cachedThumbnailSourceID != currentSourceID {
+                    thumbnailCache.removeAll()
+                    cachedThumbnailSourceID = currentSourceID
+                }
                 for preset in availablePresets {
                     if thumbnailCache[preset.id] == nil {
-                        if let thumb = QuickImportRendering.thumbnail(for: preset, photo: activeSourceImage, exif: activeExif, maxDimension: 160) {
+                        if let thumb = QuickImportRendering.thumbnail(
+                            for: preset,
+                            photo: templateSource.image,
+                            exif: templateSource.exif,
+                            maxDimension: 160
+                        ) {
                             thumbnailCache[preset.id] = thumb
                         }
                     }
@@ -251,7 +292,9 @@ public struct QuickImportView: View {
                                 .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
                         }
                     }
-                    .padding(24)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 60)
+                    .padding(.bottom, 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .scaleEffect(stageZoomScale)
                     .offset(stageZoomOffset)
@@ -341,21 +384,27 @@ public struct QuickImportView: View {
         }
     }
     
+    // MARK: - 多張批次模板小圖選擇列（置於深灰區域）
+    private var batchTemplateStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(availablePresets) { preset in
+                    presetThumbnailCard(preset)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+        }
+        .background(Self.batchTemplateStripBackgroundColor)
+        .environment(\.colorScheme, .dark)
+    }
+
     // MARK: - 下方膠卷滾動列 (Filmstrip Bar)
     private var bottomFilmstripBar: some View {
         VStack(spacing: 10) {
             if isBatchMode {
-                // 多張批次模式：上方提供模板快速切換膠囊列，方便直接切換不同模板預覽與批次導出
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(availablePresets) { preset in
-                            batchTemplatePill(preset)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-
-                // 下方顯示相片批次切換列（支援鍵盤左右與自動置中滾動）
+                // 淺灰毛玻璃底部欄僅保留相片批次切換列（支援鍵盤左右與自動置中滾動）
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
@@ -382,39 +431,6 @@ public struct QuickImportView: View {
                     .padding(.horizontal, 16)
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func batchTemplatePill(_ preset: QuickImportPresetItem) -> some View {
-        let isSelected = selectedPresetItem.id == preset.id
-        Button {
-            selectPreset(preset)
-        } label: {
-            HStack(spacing: 5) {
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text(preset.name)
-                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? .white : .primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.08))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(isSelected ? Color.clear : Color.primary.opacity(0.12), lineWidth: 0.6)
-            )
-        }
-        .buttonStyle(.chromePressable)
-        .contextMenu {
-            presetContextMenu(for: preset)
         }
     }
     
