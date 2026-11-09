@@ -1216,6 +1216,152 @@ struct UIWorkflowTests {
         #expect(customPreview.width == 120)
         #expect(customPreview.height == 120)
     }
+
+    // MARK: - 儲存策略同步與舊歷史資料一次性清理 (StoragePolicy Sync & One-Time Legacy Migration)
+
+    @Test func testStoragePolicyCurrentDefaultReadsUserDefaultsAndDefaultsToSettingsOnly() {
+        #expect(StoragePolicy.defaultStoragePolicyKey == "default_storage_policy")
+
+        let suiteName = "testStoragePolicy_\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        // 1. 未設定時預設為「僅保留設定」
+        #expect(StoragePolicy.currentDefault(userDefaults: isolatedDefaults) == .settingsOnly)
+
+        // 2. 切換為「保留輸出圖片」
+        isolatedDefaults.set(StoragePolicy.fullImage.rawValue, forKey: StoragePolicy.defaultStoragePolicyKey)
+        #expect(StoragePolicy.currentDefault(userDefaults: isolatedDefaults) == .fullImage)
+
+        // 3. 切回「僅保留設定」
+        isolatedDefaults.set(StoragePolicy.settingsOnly.rawValue, forKey: StoragePolicy.defaultStoragePolicyKey)
+        #expect(StoragePolicy.currentDefault(userDefaults: isolatedDefaults) == .settingsOnly)
+
+        // 4. 若出現無效字串應安全回落為「僅保留設定」
+        isolatedDefaults.set("invalid_policy", forKey: StoragePolicy.defaultStoragePolicyKey)
+        #expect(StoragePolicy.currentDefault(userDefaults: isolatedDefaults) == .settingsOnly)
+    }
+
+    @Test func testQuickImportMakeExportedArtworkRecordRespectsStoragePolicy() throws {
+        let thumbData = Data(repeating: 0x11, count: 120)
+        let previewData = Data(repeating: 0x22, count: 480)
+        let fullData = Data(repeating: 0x33, count: 2400)
+        let sourceData = Data(repeating: 0x44, count: 900)
+        let doc = QuickImportRendering.document(for: nil)
+        var exif = ExifMetadata()
+        exif.make = "Fujifilm"
+        exif.model = "X100VI"
+        let batchID = UUID()
+
+        // 1. 「僅保留設定」模式：不得寫入 exportedImageData，且 diskSizeBytes 不可計入 fullData；須保留 assetLocalIdentifier 與 batchID
+        let settingsOnlyRecord = QuickImportView.makeExportedArtworkRecord(
+            title: "Fujifilm X100VI",
+            storagePolicy: .settingsOnly,
+            assetLocalIdentifier: "asset-local-1",
+            thumbnailData: thumbData,
+            previewImageData: previewData,
+            exportedImageData: fullData,
+            sourceImageData: sourceData,
+            document: doc,
+            exif: exif,
+            batchID: batchID
+        )
+        #expect(settingsOnlyRecord.storagePolicy == .settingsOnly)
+        #expect(settingsOnlyRecord.exportedImageData == nil)
+        #expect(settingsOnlyRecord.thumbnailData == thumbData)
+        #expect(settingsOnlyRecord.previewImageData == previewData)
+        #expect(settingsOnlyRecord.sourceImageData == sourceData)
+        #expect(settingsOnlyRecord.assetLocalIdentifier == "asset-local-1")
+        #expect(settingsOnlyRecord.batchID == batchID)
+        #expect(settingsOnlyRecord.diskSizeBytes == Int64(sourceData.count + thumbData.count + previewData.count))
+
+        // 2. 「保留輸出圖片」模式：完整寫入 exportedImageData，且 diskSizeBytes 包含 fullData
+        let fullImageRecord = QuickImportView.makeExportedArtworkRecord(
+            title: "Fujifilm X100VI",
+            storagePolicy: .fullImage,
+            assetLocalIdentifier: "asset-local-2",
+            thumbnailData: thumbData,
+            previewImageData: previewData,
+            exportedImageData: fullData,
+            sourceImageData: sourceData,
+            document: doc,
+            exif: exif,
+            batchID: batchID
+        )
+        #expect(fullImageRecord.storagePolicy == .fullImage)
+        #expect(fullImageRecord.exportedImageData == fullData)
+        #expect(fullImageRecord.assetLocalIdentifier == "asset-local-2")
+        #expect(fullImageRecord.diskSizeBytes == Int64(fullData.count + sourceData.count + thumbData.count + previewData.count))
+    }
+
+    @Test func testLegacyArtworkMigrationDeletesArtworksOnlyAndPreservesTemplatesAndLenses() throws {
+        let schema = Schema([ManualLens.self, FrameTemplate.self, ArtworkRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let suiteName = "testLegacyArtworkMigration_\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        // 先標記已播種內建模板，並模擬使用者既有模板、手動鏡頭與歷史作品（含誤存為已存圖與僅設定）
+        isolatedDefaults.set(true, forKey: FrameTemplateSeedService.seedKey)
+
+        let builtInTemplate = FrameTemplate(name: "預設 4:5 白邊", isBuiltIn: true)
+        let customTemplate = FrameTemplate(name: "我的復古白框", isBuiltIn: false)
+        let manualLens = ManualLens(name: "Summilux 35/1.4", focalLength: 35, maxAperture: 1.4, brand: "Leica")
+        let legacyFull = ArtworkRecord(title: "舊批次 1", storagePolicy: .fullImage, exportedImageData: Data([0x01, 0x02]))
+        let legacySettings = ArtworkRecord(title: "舊設定 2", storagePolicy: .settingsOnly)
+
+        context.insert(builtInTemplate)
+        context.insert(customTemplate)
+        context.insert(manualLens)
+        context.insert(legacyFull)
+        context.insert(legacySettings)
+        try context.save()
+
+        // UI 測試專用參數下不應誤刪範例資料
+        let skipped = LegacyArtworkMigrationService.purgeLegacyArtworksIfNeeded(
+            in: context,
+            userDefaults: isolatedDefaults,
+            processArguments: ["App", "-UITestScreen-Home-WithArtworks"]
+        )
+        #expect(skipped == 0)
+        #expect(try context.fetch(FetchDescriptor<ArtworkRecord>()).count == 2)
+
+        // 正常啟動執行一次性清理：僅刪除歷史作品，模板與鏡頭必須完整保留
+        let purgedCount = LegacyArtworkMigrationService.purgeLegacyArtworksIfNeeded(
+            in: context,
+            userDefaults: isolatedDefaults,
+            processArguments: ["App"]
+        )
+        #expect(purgedCount == 2)
+        #expect(isolatedDefaults.bool(forKey: LegacyArtworkMigrationService.purgeKey) == true)
+        #expect(try context.fetch(FetchDescriptor<ArtworkRecord>()).isEmpty)
+
+        let remainingTemplates = try context.fetch(FetchDescriptor<FrameTemplate>())
+        #expect(remainingTemplates.count == 2)
+        #expect(remainingTemplates.contains(where: { $0.name == "預設 4:5 白邊" }))
+        #expect(remainingTemplates.contains(where: { $0.name == "我的復古白框" }))
+
+        let remainingLenses = try context.fetch(FetchDescriptor<ManualLens>())
+        #expect(remainingLenses.count == 1)
+        #expect(remainingLenses.first?.name == "Summilux 35/1.4")
+        #expect(isolatedDefaults.bool(forKey: FrameTemplateSeedService.seedKey) == true)
+
+        // 遷移完成後，日後使用者重新匯出的新作品絕不可被再次清理
+        let futureArtwork = ArtworkRecord(title: "新作品", storagePolicy: .settingsOnly)
+        context.insert(futureArtwork)
+        try context.save()
+
+        let secondRunCount = LegacyArtworkMigrationService.purgeLegacyArtworksIfNeeded(
+            in: context,
+            userDefaults: isolatedDefaults,
+            processArguments: ["App"]
+        )
+        #expect(secondRunCount == 0)
+        #expect(try context.fetch(FetchDescriptor<ArtworkRecord>()).count == 1)
+    }
 }
 
 

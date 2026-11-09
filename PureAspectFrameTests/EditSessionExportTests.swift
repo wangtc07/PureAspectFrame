@@ -128,4 +128,65 @@ struct EditSessionExportTests {
         #expect(saved.thumbnailData != nil, "save 應生成 thumbnailData")
         #expect(saved.previewImageData != nil, "save 應生成 previewImageData")
     }
+
+    @Test
+    func testSaveAndExportRespectSettingsOnlyAndFullImagePoliciesFromDefaults() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let suiteName = "testEditSessionStoragePolicy_\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let entry = makeEntry()
+        let session = EditSession(entries: [entry])
+
+        // 1. UserDefaults 未設定（預設「僅保留設定」）時：save 不得寫入 exportedImageData
+        try await session.save(
+            recordingIn: context,
+            userDefaults: isolatedDefaults,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 400, height: 300)]
+            }
+        )
+
+        var records = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        var record = try #require(records.first)
+        #expect(record.storagePolicy == .settingsOnly)
+        #expect(record.exportedImageData == nil)
+
+        // 2. 將使用者預設改為「保留輸出圖片」後再次導出：同筆紀錄須更新為 .fullImage 並寫入 exportedImageData
+        isolatedDefaults.set(StoragePolicy.fullImage.rawValue, forKey: StoragePolicy.defaultStoragePolicyKey)
+        _ = try await session.export(
+            .sns,
+            recordingIn: context,
+            userDefaults: isolatedDefaults,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 400, height: 300)]
+            }
+        )
+
+        records = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        #expect(records.count == 1)
+        record = try #require(records.first)
+        #expect(record.storagePolicy == .fullImage)
+        let fullSizeBytes = try #require(record.exportedImageData?.count)
+        #expect(fullSizeBytes > 0)
+        #expect(record.diskSizeBytes >= Int64(fullSizeBytes))
+
+        // 3. 切回「僅保留設定」後再儲存：同一筆紀錄應切回 .settingsOnly 並清除舊的 exportedImageData
+        isolatedDefaults.set(StoragePolicy.settingsOnly.rawValue, forKey: StoragePolicy.defaultStoragePolicyKey)
+        try await session.save(
+            recordingIn: context,
+            userDefaults: isolatedDefaults,
+            renderSliceHandler: { _, _ in
+                [DemoImageProvider.makeDemoImage(width: 400, height: 300)]
+            }
+        )
+
+        records = try context.fetch(FetchDescriptor<ArtworkRecord>())
+        record = try #require(records.first)
+        #expect(record.storagePolicy == .settingsOnly)
+        #expect(record.exportedImageData == nil)
+    }
 }

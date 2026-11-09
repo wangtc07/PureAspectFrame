@@ -40,6 +40,7 @@ public struct QuickImportView: View {
     @State private var isHoveringStage: Bool = false
     #endif
     
+    @AppStorage(StoragePolicy.defaultStoragePolicyKey) private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     
@@ -125,6 +126,13 @@ public struct QuickImportView: View {
             return batchEntries[currentBatchIndex].exif ?? ExifMetadata()
         }
         return exifMetadata
+    }
+
+    private var activeAssetLocalIdentifier: String? {
+        if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count {
+            return batchEntries[currentBatchIndex].assetLocalIdentifier
+        }
+        return nil
     }
     
     /// 當前是否處於放大狀態
@@ -678,13 +686,50 @@ public struct QuickImportView: View {
         Self.stageColor(for: selectedPresetItem)
     }
     
+    // MARK: - 建立作品記錄（依設定決定是否寫入完整輸出點陣圖）
+    public static func makeExportedArtworkRecord(
+        title: String,
+        storagePolicy: StoragePolicy,
+        assetLocalIdentifier: String?,
+        thumbnailData: Data?,
+        previewImageData: Data?,
+        exportedImageData: Data?,
+        sourceImageData: Data?,
+        document: FrameDocument?,
+        exif: ExifMetadata?,
+        batchID: UUID? = nil
+    ) -> ArtworkRecord {
+        let effectiveExportedData = (storagePolicy == .fullImage) ? exportedImageData : nil
+        let docJSON = document.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        let exifJSON = exif.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        let diskBytes = Int64(
+            (effectiveExportedData?.count ?? 0)
+            + (sourceImageData?.count ?? 0)
+            + (thumbnailData?.count ?? 0)
+            + (previewImageData?.count ?? 0)
+        )
+        return ArtworkRecord(
+            title: title,
+            storagePolicy: storagePolicy,
+            assetLocalIdentifier: assetLocalIdentifier,
+            thumbnailData: thumbnailData,
+            previewImageData: previewImageData,
+            exportedImageData: effectiveExportedData,
+            sourceImageData: sourceImageData,
+            documentJSON: docJSON,
+            batchID: batchID,
+            exifJSON: exifJSON,
+            diskSizeBytes: diskBytes
+        )
+    }
+
     // MARK: - 快速導出動作 (Quick Export)
     private func performQuickExport() {
         if isBatchMode {
             performBatchExport()
             return
         }
-        
+
         let photo = activeSourceImage
         let exif = activeExif
         let slices: [CGImage]
@@ -699,42 +744,40 @@ public struct QuickImportView: View {
         } else {
             slices = [photo]
         }
-        
+        guard let firstSlice = slices.first else { return }
+
+        let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
+
+        #if os(macOS)
+        let fullData: Data? = (policy == .fullImage)
+            ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
+            : nil
+        #else
         let urls = slices.compactMap { image in
             try? ExportShareService.writeShareJPEG(image: image, exif: exif)
         }
-        guard let first = urls.first, let fullData = try? Data(contentsOf: first) else { return }
+        guard let firstURL = urls.first else { return }
         exportItems = urls
-        
+        let fullData: Data? = (policy == .fullImage)
+            ? ((try? Data(contentsOf: firstURL)) ?? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9))
+            : nil
+        #endif
+
         let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
-        let thumbData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? photo, maxDimension: 512, compressionQuality: 0.8) ?? fullData
-        let previewData = ArtworkImageCacheService.makeJPEG(from: slices.first ?? photo, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
-        
-        let docJSON: String?
-        if let doc = selectedPresetItem.document, let data = try? JSONEncoder().encode(doc) {
-            docJSON = String(data: data, encoding: .utf8)
-        } else {
-            docJSON = nil
-        }
-        
-        let exifJSON: String?
-        if let data = try? JSONEncoder().encode(exif) {
-            exifJSON = String(data: data, encoding: .utf8)
-        } else {
-            exifJSON = nil
-        }
-        
-        let record = ArtworkRecord(
+        let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
+        let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+
+        let record = Self.makeExportedArtworkRecord(
             title: exif.cameraDisplayString.isEmpty ? "快速導出" : exif.cameraDisplayString,
-            storagePolicy: .fullImage,
+            storagePolicy: policy,
+            assetLocalIdentifier: activeAssetLocalIdentifier,
             thumbnailData: thumbData,
             previewImageData: previewData,
             exportedImageData: fullData,
             sourceImageData: sourceData,
-            documentJSON: docJSON,
-            diskSizeBytes: Int64(fullData.count + (sourceData?.count ?? 0) + thumbData.count)
+            document: selectedPresetItem.document,
+            exif: exif
         )
-        record.exifJSON = exifJSON
         modelContext.insert(record)
         try? modelContext.save()
 
@@ -747,11 +790,13 @@ public struct QuickImportView: View {
         showingShareSheet = true
         #endif
     }
-    
+
     private func performBatchExport() {
         var allRenderedSlices: [CGImage] = []
         let doc = selectedPresetItem.document
-        
+        let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
+        let batchID = UUID()
+
         for entry in batchEntries {
             guard let photo = entry.cgImage else { continue }
             let exif = entry.exif
@@ -762,34 +807,34 @@ public struct QuickImportView: View {
                 slices = QuickImportRendering.slices(document: doc!, photo: photo, exif: exif)
             }
             allRenderedSlices.append(contentsOf: slices)
-            
-            // 寫入 ArtworkRecord
+
+            // 寫入 ArtworkRecord（依設定預設儲存策略決定是否保存完整輸出圖片）
             if let firstSlice = slices.first {
-                let fullData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9) ?? Data()
+                let fullData: Data? = (policy == .fullImage)
+                    ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
+                    : nil
                 let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
                 let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
                 let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
-                
-                let docJSON = doc.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
-                let exifJSON = (try? JSONEncoder().encode(exif)).flatMap { String(data: $0, encoding: .utf8) }
-                
+
                 let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
-                let record = ArtworkRecord(
+                let record = Self.makeExportedArtworkRecord(
                     title: displayTitle,
-                    storagePolicy: .fullImage,
+                    storagePolicy: policy,
+                    assetLocalIdentifier: entry.assetLocalIdentifier,
                     thumbnailData: thumbData,
                     previewImageData: previewData,
                     exportedImageData: fullData,
                     sourceImageData: sourceData,
-                    documentJSON: docJSON,
-                    diskSizeBytes: Int64(fullData.count + (sourceData?.count ?? 0) + thumbData.count)
+                    document: doc,
+                    exif: exif,
+                    batchID: batchID
                 )
-                record.exifJSON = exifJSON
                 modelContext.insert(record)
             }
         }
         try? modelContext.save()
-        
+
         #if os(macOS)
         let written = ExportDirectoryService.shared.saveExportedImages(allRenderedSlices, exif: nil, baseFilename: "BatchQuickExport")
         if !written.isEmpty {

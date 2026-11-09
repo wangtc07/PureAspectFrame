@@ -4,7 +4,7 @@ import SwiftData
 /// 負責在資料庫初始無模板時，自動寫入官方內建預設模板（如「預設 4:5 白邊」）
 public final class FrameTemplateSeedService: Sendable {
     
-    private static let seedKey = "has_seeded_builtin_templates_v1"
+    public static let seedKey = "has_seeded_builtin_templates_v1"
     
     @MainActor
     public static func seedBuiltInTemplatesIfNeeded(in context: ModelContext, userDefaults: UserDefaults = .standard) {

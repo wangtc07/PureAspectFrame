@@ -3,7 +3,7 @@ import SwiftData
 
 /// 設定頁面（參照 Apple iOS 系統設定風格：Inset Grouped、左側彩色圓角方塊圖示、明確 2 種儲存方式選擇）
 public struct SettingsView: View {
-    @AppStorage("default_storage_policy") private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
+    @AppStorage(StoragePolicy.defaultStoragePolicyKey) private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
     @AppStorage(EditorGestureTips.developerModeKey) private var developerModeEnabled = false
     @AppStorage(EditorGestureTips.tipSeenKey) private var hasSeenGestureTip = false
 

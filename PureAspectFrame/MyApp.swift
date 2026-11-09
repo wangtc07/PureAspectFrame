@@ -2,9 +2,12 @@
 import SwiftUI
 import SwiftData
 
+@MainActor
 @main
 struct MyApp: App {
-    var sharedModelContainer: ModelContainer = {
+    let sharedModelContainer: ModelContainer
+
+    init() {
         let schema = Schema([
             ManualLens.self,
             FrameTemplate.self,
@@ -13,11 +16,14 @@ struct MyApp: App {
         let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
+            LegacyArtworkMigrationService.purgeLegacyArtworksIfNeeded(in: container.mainContext)
+            FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: container.mainContext)
+            self.sharedModelContainer = container
         } catch {
             fatalError("Could not create ModelContainer: \(error)")
         }
-    }()
+    }
 
     var body: some Scene {
         WindowGroup {

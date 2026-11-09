@@ -309,7 +309,8 @@ public final class EditSession {
 
     private func upsertRecords(
         from results: [RenderedEntryResult],
-        in context: ModelContext
+        in context: ModelContext,
+        storagePolicy: StoragePolicy
     ) throws {
         for item in results {
             let entryID = item.entry.id
@@ -330,7 +331,7 @@ public final class EditSession {
                 record = ArtworkRecord(
                     id: entryID,
                     title: defaultTitle,
-                    storagePolicy: .settingsOnly,
+                    storagePolicy: storagePolicy,
                     assetLocalIdentifier: item.entry.assetLocalIdentifier,
                     thumbnailData: item.thumbnailData,
                     previewImageData: item.previewImageData,
@@ -347,10 +348,21 @@ public final class EditSession {
                 record.sourceImageData = sourceData
             }
 
+            let exportedData: Data? = (storagePolicy == .fullImage)
+                ? item.slices.first.flatMap { ArtworkImageCacheService.makeJPEG(from: $0, maxDimension: 3840, compressionQuality: 0.9) }
+                : nil
+
+            record.storagePolicyRaw = storagePolicy.rawValue
             record.batchID = batchID
             record.thumbnailData = item.thumbnailData
             record.previewImageData = item.previewImageData
-            record.diskSizeBytes = Int64((item.thumbnailData?.count ?? 0) + (item.previewImageData?.count ?? 0) + (record.sourceImageData?.count ?? 0))
+            record.exportedImageData = exportedData
+            record.diskSizeBytes = Int64(
+                (exportedData?.count ?? 0)
+                + (item.thumbnailData?.count ?? 0)
+                + (item.previewImageData?.count ?? 0)
+                + (record.sourceImageData?.count ?? 0)
+            )
             if let exif = item.entry.exif, let data = try? JSONEncoder().encode(exif) {
                 record.exifJSON = String(data: data, encoding: .utf8)
             }
@@ -365,11 +377,14 @@ public final class EditSession {
     /// 儲存目前編輯至 SwiftData (包含列表縮圖與放大預覽圖)，但不導出分享
     public func save(
         recordingIn context: ModelContext,
+        storagePolicy: StoragePolicy? = nil,
+        userDefaults: UserDefaults = .standard,
         renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
     ) async throws {
         guard !entries.isEmpty else { return }
+        let resolvedPolicy = storagePolicy ?? StoragePolicy.currentDefault(userDefaults: userDefaults)
         let results = try await renderEntries(format: .sns, renderSliceHandler: renderSliceHandler)
-        try upsertRecords(from: results, in: context)
+        try upsertRecords(from: results, in: context, storagePolicy: resolvedPolicy)
     }
 
     /// 批次匯出所有照片，全部成功才在同一個交易中 upsert 寫入 SwiftData
@@ -377,9 +392,12 @@ public final class EditSession {
     public func export(
         _ format: ExportFormat = .sns,
         recordingIn context: ModelContext,
+        storagePolicy: StoragePolicy? = nil,
+        userDefaults: UserDefaults = .standard,
         renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
     ) async throws -> [URL] {
         guard !entries.isEmpty else { return [] }
+        let resolvedPolicy = storagePolicy ?? StoragePolicy.currentDefault(userDefaults: userDefaults)
 
         // 1. 全部相片預先渲染
         let results = try await renderEntries(format: format, renderSliceHandler: renderSliceHandler)
@@ -394,7 +412,7 @@ public final class EditSession {
         }
 
         // 3. 全部成功，在同一個交易中執行 upsert
-        try upsertRecords(from: results, in: context)
+        try upsertRecords(from: results, in: context, storagePolicy: resolvedPolicy)
         return renderedFileURLs
     }
 }

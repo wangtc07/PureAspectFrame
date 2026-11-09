@@ -83,6 +83,8 @@ public struct MacHomeView: View {
     @State private var hoveredTemplateID: UUID? = nil
     @State private var hoveredLensID: UUID? = nil
 
+    public static let showsArtworkCardTextLabels: Bool = false
+
     public init() {}
 
     private var filteredArtworks: [ArtworkRecord] {
@@ -264,12 +266,12 @@ public struct MacHomeView: View {
                     emptyStateDropView
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 16)], spacing: 16) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 12)], spacing: 12) {
                             ForEach(filteredArtworks) { record in
                                 artworkCard(record)
                             }
                         }
-                        .padding(20)
+                        .padding(16)
                     }
                 }
             }
@@ -329,144 +331,126 @@ public struct MacHomeView: View {
     private func artworkCard(_ record: ArtworkRecord) -> some View {
         let isSelected = selectionState.isSelected(record.id)
         let isHovered = (hoveredArtworkID == record.id)
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                        .aspectRatio(1, contentMode: .fit)
-
-                    if let thumb = record.displayPreviewData, let nsImg = NSImage(data: thumb) {
-                        Image(nsImage: nsImg)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .padding(8)
+        return Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let thumb = record.displayPreviewData, let nsImg = NSImage(data: thumb) {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .scaledToFit()
+                        .overlay(
+                            Rectangle()
+                                .strokeBorder(
+                                    (isSelected && isSelectMode)
+                                        ? Color.accentColor
+                                        : (isHovered ? Color.primary.opacity(0.28) : Color.primary.opacity(0.10)),
+                                    lineWidth: (isSelected && isSelectMode) ? 2.5 : (isHovered ? 1.0 : 0.5)
+                                )
+                        )
+                        .shadow(
+                            color: .black.opacity(isHovered ? 0.16 : 0.08),
+                            radius: isHovered ? 8 : 3,
+                            x: 0,
+                            y: isHovered ? 3 : 1
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .overlay {
+                            Image(systemName: "photo")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if record.isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.pink)
+                        .padding(6)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelectMode {
+                    if isSelected {
+                        ZStack {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 24, height: 24)
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: 1.8)
+                                .frame(width: 24, height: 24)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.white)
+                        }
+                        .padding(8)
                     } else {
-                        Image(systemName: "photo")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.secondary)
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.85), lineWidth: 1.6)
+                            .background(Circle().fill(Color.black.opacity(0.25)))
+                            .frame(width: 24, height: 24)
+                            .padding(8)
                     }
                 }
-
-                HStack(spacing: 6) {
-                    if record.isFavorite {
-                        Image(systemName: "heart.fill")
-                            .foregroundStyle(.pink)
-                            .padding(6)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    if isSelectMode {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                            .padding(6)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                }
-                .padding(8)
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(record.title.isEmpty ? "未命名作品" : record.title)
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .lineLimit(1)
-                    Spacer()
-
-                    RowIconActionButton(systemName: "info.circle", size: 28, helpText: "作品資訊") {
-                        infoArtwork = record
-                    }
-
-                    CapsuleActionButton("編輯", systemImage: "slider.horizontal.3", style: .prominent, height: 28) {
-                        openEditor(for: record)
-                    }
-                }
-
-                HStack {
-                    Text(record.storagePolicy == .fullImage ? "已存圖" : "僅設定")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(record.storagePolicy == .fullImage ? Color.blue.opacity(0.15) : Color.orange.opacity(0.15))
-                        .foregroundStyle(record.storagePolicy == .fullImage ? Color.blue : Color.orange)
-                        .clipShape(Capsule())
-
-                    Spacer()
-
-                    Text(record.createdAt, style: .date)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            .scaleEffect(isHovered ? 1.02 : 1.0)
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+            .contentShape(Rectangle())
+            .accessibilityLabel(record.title.isEmpty ? "作品" : record.title)
+            .onHover { hovering in
+                hoveredArtworkID = hovering ? record.id : (hoveredArtworkID == record.id ? nil : hoveredArtworkID)
+            }
+            .onTapGesture {
+                if isSelectMode {
+                    selectionState.toggle(record.id)
+                } else {
+                    previewingArtwork = record
                 }
             }
-        }
-        .padding(10)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(
-                    (isSelected && isSelectMode)
-                        ? Color.accentColor
-                        : (isHovered ? Color.primary.opacity(0.22) : Color.clear),
-                    lineWidth: (isSelected && isSelectMode) ? 2 : 1
-                )
-        )
-        .shadow(color: .black.opacity(isHovered ? 0.14 : 0.08), radius: isHovered ? 8 : 4, x: 0, y: isHovered ? 3 : 2)
-        .scaleEffect(isHovered ? 1.01 : 1.0)
-        .animation(.easeOut(duration: 0.15), value: isHovered)
-        .contentShape(RoundedRectangle(cornerRadius: 10))
-        .onHover { hovering in
-            hoveredArtworkID = hovering ? record.id : (hoveredArtworkID == record.id ? nil : hoveredArtworkID)
-        }
-        .onTapGesture {
-            if isSelectMode {
-                selectionState.toggle(record.id)
-            } else {
-                previewingArtwork = record
-            }
-        }
-        .contextMenu {
-            Button {
-                openEditor(for: record)
-            } label: {
-                Label("編輯作品", systemImage: "slider.horizontal.3")
-            }
+            .contextMenu {
+                Button {
+                    openEditor(for: record)
+                } label: {
+                    Label("編輯作品", systemImage: "slider.horizontal.3")
+                }
 
-            Button {
-                previewingArtwork = record
-            } label: {
-                Label("全螢幕預覽", systemImage: "eye")
-            }
+                Button {
+                    previewingArtwork = record
+                } label: {
+                    Label("全螢幕預覽", systemImage: "eye")
+                }
 
-            Button {
-                infoArtwork = record
-            } label: {
-                Label("作品資訊", systemImage: "info.circle")
-            }
+                Button {
+                    infoArtwork = record
+                } label: {
+                    Label("作品資訊", systemImage: "info.circle")
+                }
 
-            Button {
-                exportSingleArtwork(record)
-            } label: {
-                Label("導出圖片", systemImage: "square.and.arrow.up")
-            }
+                Button {
+                    exportSingleArtwork(record)
+                } label: {
+                    Label("導出圖片", systemImage: "square.and.arrow.up")
+                }
 
-            Button {
-                record.isFavorite.toggle()
-                try? modelContext.save()
-            } label: {
-                Label(record.isFavorite ? "取消最愛" : "加入最愛", systemImage: record.isFavorite ? "heart.slash" : "heart")
-            }
+                Button {
+                    record.isFavorite.toggle()
+                    try? modelContext.save()
+                } label: {
+                    Label(record.isFavorite ? "取消最愛" : "加入最愛", systemImage: record.isFavorite ? "heart.slash" : "heart")
+                }
 
-            Divider()
+                Divider()
 
-            Button(role: .destructive) {
-                deleteSingleArtwork(record)
-            } label: {
-                Label("刪除作品", systemImage: "trash")
+                Button(role: .destructive) {
+                    deleteSingleArtwork(record)
+                } label: {
+                    Label("刪除作品", systemImage: "trash")
+                }
             }
-        }
     }
 
     private func openEditor(for record: ArtworkRecord) {
@@ -836,7 +820,7 @@ public struct MacHomeView: View {
         let exif = ExifParserService.parse(imageData: data)
         let record = ArtworkRecord(
             title: title,
-            storagePolicy: .settingsOnly,
+            storagePolicy: StoragePolicy.currentDefault(),
             sourceImageData: data
         )
         record.exifJSON = (try? JSONEncoder().encode(exif)).flatMap { String(data: $0, encoding: .utf8) }

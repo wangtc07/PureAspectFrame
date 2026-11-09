@@ -462,6 +462,7 @@ public struct HomeView: View {
             }
         }
         .task(id: record.id) {
+            guard !record.isDeleted, record.modelContext != nil else { return }
             if record.thumbnailData == nil {
                 await repairRecordThumbnail(record)
             }
@@ -718,6 +719,7 @@ public struct HomeView: View {
     
     // MARK: - 歷史作品縮圖自動補齊修復 (Lazy Backfill)
     private func repairRecordThumbnail(_ record: ArtworkRecord) async {
+        guard !record.isDeleted, record.modelContext != nil else { return }
         if let exportData = record.exportedImageData,
            let uiImg = UIImage(data: exportData),
            let cg = uiImg.normalizedCGImage() {
@@ -725,7 +727,7 @@ public struct HomeView: View {
             let preview = ArtworkImageCacheService.makeJPEG(from: cg, maxDimension: 2048, compressionQuality: 0.82)
             record.thumbnailData = thumb
             record.previewImageData = preview
-            record.diskSizeBytes = Int64((thumb?.count ?? 0) + (preview?.count ?? 0))
+            record.diskSizeBytes = Int64(exportData.count + (thumb?.count ?? 0) + (preview?.count ?? 0) + (record.sourceImageData?.count ?? 0))
             try? modelContext.save()
             return
         }
@@ -759,7 +761,7 @@ public struct HomeView: View {
                         let preview = ArtworkImageCacheService.makeJPEG(from: first, maxDimension: 2048, compressionQuality: 0.82)
                         record.thumbnailData = thumb
                         record.previewImageData = preview
-                        record.diskSizeBytes = Int64((thumb?.count ?? 0) + (preview?.count ?? 0))
+                        record.diskSizeBytes = Int64((record.exportedImageData?.count ?? 0) + (thumb?.count ?? 0) + (preview?.count ?? 0) + (record.sourceImageData?.count ?? 0))
                         try? self.modelContext.save()
                     }
                 }
