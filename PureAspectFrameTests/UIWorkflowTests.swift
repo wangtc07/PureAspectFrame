@@ -1023,6 +1023,33 @@ struct UIWorkflowTests {
         #expect(defaultPresetColor == BackgroundMode.stageDarkColor)
         #expect(originalColor == defaultPresetColor)
     }
+
+    @Test func testFrameTemplateSeedingEnsuresDefault4x5Exists() throws {
+        let schema = Schema([ManualLens.self, FrameTemplate.self, ArtworkRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        // Initial fetch is empty
+        let fetchDesc = FetchDescriptor<FrameTemplate>()
+        #expect(try context.fetch(fetchDesc).isEmpty)
+
+        // Run seed logic
+        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context)
+
+        // Verify "預設 4:5 白邊" is created and marked as builtIn
+        let templates = try context.fetch(fetchDesc)
+        #expect(!templates.isEmpty)
+        let default4x5 = templates.first { $0.name == "預設 4:5 白邊" }
+        #expect(default4x5 != nil)
+        #expect(default4x5?.isBuiltIn == true)
+        #expect(default4x5?.document.layers.borders.first?.sizing.ratioSizing?.aspect == .r4x5)
+
+        // Run seed again to ensure idempotency (no duplicates)
+        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context)
+        let templatesAfter = try context.fetch(fetchDesc)
+        #expect(templatesAfter.count == templates.count)
+    }
 }
 
 

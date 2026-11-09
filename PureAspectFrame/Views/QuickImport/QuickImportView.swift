@@ -10,7 +10,8 @@ public struct QuickImportView: View {
     
     // 預設選擇：初始為「原圖 (無預設)」，秒開無延遲
     @State private var selectedPresetItem: QuickImportPresetItem = .original
-    
+    private var initialPreset: QuickImportPresetItem? = nil
+
     // 預覽影像清單（支援單張與左右切割多張）
     @State private var previewImages: [CGImage] = []
     
@@ -35,14 +36,22 @@ public struct QuickImportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     
-    public init(sourceImage: Binding<CGImage>, exifMetadata: ExifMetadata) {
+    public init(sourceImage: Binding<CGImage>, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
         self._sourceImage = sourceImage
         self.exifMetadata = exifMetadata
+        self.initialPreset = initialPreset
+        if let initialPreset {
+            self._selectedPresetItem = State(initialValue: initialPreset)
+        }
     }
     
-    public init(sourceImage: CGImage, exifMetadata: ExifMetadata) {
+    public init(sourceImage: CGImage, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
         self._sourceImage = .constant(sourceImage)
         self.exifMetadata = exifMetadata
+        self.initialPreset = initialPreset
+        if let initialPreset {
+            self._selectedPresetItem = State(initialValue: initialPreset)
+        }
     }
     
     /// 當前是否處於放大狀態
@@ -155,8 +164,9 @@ public struct QuickImportView: View {
                 ShareActivityView(activityItems: exportItems)
             }
             .onAppear {
-                // 初始不套用任何預設，直接載入原圖
-                if previewImages.isEmpty {
+                if let initial = initialPreset, initial != .original {
+                    selectPreset(initial)
+                } else if previewImages.isEmpty {
                     previewImages = [sourceImage]
                 }
             }
@@ -462,6 +472,15 @@ public struct QuickImportView: View {
         record.exifJSON = exifJSON
         
         modelContext.insert(record)
+
+        #if os(macOS)
+        // macOS：直接寫入預設導出目錄或彈出 Finder 選擇，徹底刪除 ShareActivityView 彈窗
+        let written = ExportDirectoryService.shared.saveExportedImages(slices, exif: exifMetadata)
+        if !written.isEmpty {
+            ExportDirectoryService.shared.revealInFinder(urls: written)
+        }
+        #else
         showingShareSheet = true
+        #endif
     }
 }

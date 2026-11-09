@@ -29,6 +29,7 @@ private struct QuickImportPayload: Identifiable {
     let id = UUID()
     var image: CGImage
     var exif: ExifMetadata
+    var preset: QuickImportPresetItem? = nil
 }
 
 public struct MacHomeView: View {
@@ -42,6 +43,7 @@ public struct MacHomeView: View {
     @State private var previewingArtwork: ArtworkRecord?
     @State private var infoArtwork: ArtworkRecord?
     @State private var quickImportPayload: QuickImportPayload?
+    @State private var showingQuickImportTemplatePicker: Bool = false
     @State private var showingSettings: Bool = false
     @State private var showingShareSheet: Bool = false
     @State private var exportItems: [Any] = []
@@ -101,11 +103,11 @@ public struct MacHomeView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    openFilePicker(quickImport: true)
+                    showingQuickImportTemplatePicker = true
                 } label: {
                     Label("快速導入", systemImage: "bolt.fill")
                 }
-                .help("快速套用預設模板並導出")
+                .help("先選擇畫布模板，再多選相片快速導入並導出")
 
                 Button {
                     openFilePicker(quickImport: false)
@@ -132,13 +134,25 @@ public struct MacHomeView: View {
                 }
             }
         }
+        .onAppear {
+            FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: modelContext)
+        }
         .sheet(item: $activeEditSession) { session in
             EditorView(session: session)
                 .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
         }
         .sheet(item: $quickImportPayload) { payload in
-            QuickImportView(sourceImage: payload.image, exifMetadata: payload.exif)
-                .frame(minWidth: 860, idealWidth: 980, minHeight: 640, idealHeight: 720)
+            QuickImportView(
+                sourceImage: payload.image,
+                exifMetadata: payload.exif,
+                initialPreset: payload.preset
+            )
+            .frame(minWidth: 860, idealWidth: 980, minHeight: 640, idealHeight: 720)
+        }
+        .sheet(isPresented: $showingQuickImportTemplatePicker) {
+            MacQuickImportTemplatePickerView { selectedPreset in
+                openFilePickerForQuickImport(with: selectedPreset)
+            }
         }
         .sheet(item: $previewingArtwork) { record in
             ArtworkDetailPreviewView(
@@ -438,9 +452,11 @@ public struct MacHomeView: View {
     }
 
     private func exportSingleArtwork(_ record: ArtworkRecord) {
-        if let img = ArtworkExportHelper.exportImage(for: record) {
-            exportItems = [img]
-            showingShareSheet = true
+        if let img = ArtworkExportHelper.exportImage(for: record), let cg = img.cgImage {
+            let written = ExportDirectoryService.shared.saveExportedImages([cg], exif: nil, baseFilename: record.title)
+            if !written.isEmpty {
+                ExportDirectoryService.shared.revealInFinder(urls: written)
+            }
         }
     }
 
@@ -453,9 +469,12 @@ public struct MacHomeView: View {
     private func exportSelectedArtworks() {
         let selectedRecords = filteredArtworks.filter { selectionState.isSelected($0.id) }
         let images = ArtworkExportHelper.exportImages(for: selectedRecords)
-        if !images.isEmpty {
-            exportItems = images
-            showingShareSheet = true
+        let cgImages = images.compactMap(\.cgImage)
+        if !cgImages.isEmpty {
+            let written = ExportDirectoryService.shared.saveExportedImages(cgImages, exif: nil, baseFilename: "BatchExport")
+            if !written.isEmpty {
+                ExportDirectoryService.shared.revealInFinder(urls: written)
+            }
         }
     }
 
@@ -486,7 +505,7 @@ public struct MacHomeView: View {
 
             HStack(spacing: 12) {
                 Button("快速導入預覽") {
-                    openFilePicker(quickImport: true)
+                    showingQuickImportTemplatePicker = true
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
@@ -707,6 +726,43 @@ public struct MacHomeView: View {
     }
 
     // MARK: - Actions
+    private func openFilePickerForQuickImport(with preset: QuickImportPresetItem) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "選擇相片導入"
+
+        if panel.runModal() == .OK {
+            guard !panel.urls.isEmpty else { return }
+            if panel.urls.count == 1, let singleURL = panel.urls.first {
+                guard let data = try? Data(contentsOf: singleURL),
+                      let cg = ImageDecodingService.createOrientedCGImage(from: data) else { return }
+                let exif = ExifParserService.parse(imageData: data)
+                quickImportPayload = QuickImportPayload(image: cg, exif: exif, preset: preset)
+            } else {
+                // 多選相片：建立批次 ArtworkEditSession 並直接套用該模板打開工作台
+                var entries: [PhotoEntry] = []
+                for url in panel.urls {
+                    guard let data = try? Data(contentsOf: url),
+                          let cg = ImageDecodingService.createOrientedCGImage(from: data) else { continue }
+                    let exif = ExifParserService.parse(imageData: data)
+                    let entry = PhotoEntry(
+                        pixelSize: CGSize(width: cg.width, height: cg.height),
+                        exif: exif,
+                        cgImage: cg
+                    )
+                    entries.append(entry)
+                }
+                guard !entries.isEmpty else { return }
+                let doc = preset.document ?? FrameDocument()
+                let session = EditSession(entries: entries, document: doc)
+                activeEditSession = session
+            }
+        }
+    }
+
     private func openFilePicker(quickImport: Bool) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = !quickImport

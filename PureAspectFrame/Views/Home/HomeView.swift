@@ -242,6 +242,7 @@ public struct HomeView: View {
             handleIncomingURL(url)
         }
         .onAppear {
+            FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: modelContext)
             checkPendingShareHandoff()
             if loadedCGImage == nil {
                 loadedCGImage = DemoImageProvider.makeDemoImage()

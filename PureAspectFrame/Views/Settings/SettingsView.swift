@@ -18,6 +18,9 @@ public struct SettingsView: View {
     @State private var lensAperture: String = "1.4"
     @State private var lensBrand: String = ""
     @State private var didResetGestureTip = false
+    #if os(macOS)
+    @State private var exportDirectoryPath: String? = ExportDirectoryService.shared.currentExportDirectoryPath
+    #endif
 
     public init() {}
     
@@ -119,7 +122,58 @@ public struct SettingsView: View {
                     Text("本機空間佔用")
                 }
                 
-                // 3. 手動老鏡設備庫
+                #if os(macOS)
+                // 3. macOS 預設導出資料夾設定
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SettingsRowLabel(
+                                title: "預設導出目錄",
+                                subtitle: exportDirectoryPath ?? "未設定（導出時自動彈出 Finder 選擇）",
+                                systemImage: "folder.badge.gearshape",
+                                iconColor: .blue
+                            )
+                            Spacer()
+                        }
+                        
+                        HStack(spacing: 10) {
+                            Button("選擇資料夾…") {
+                                if let selected = ExportDirectoryService.shared.chooseExportDirectory() {
+                                    ExportDirectoryService.shared.setExportDirectory(selected)
+                                    exportDirectoryPath = selected.path
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            
+                            if exportDirectoryPath != nil {
+                                Button("在 Finder 中顯示") {
+                                    ExportDirectoryService.shared.openCurrentFolderInFinder()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                
+                                Button(role: .destructive) {
+                                    ExportDirectoryService.shared.clearExportDirectory()
+                                    exportDirectoryPath = nil
+                                } label: {
+                                    Text("清除預設")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("導出設定")
+                } footer: {
+                    Text("設定後快速導出將直接儲存至此資料夾，無需每次重複選擇；若清除則會於每次導出時彈出 Finder 選擇。")
+                }
+                #endif
+                
+                // 手動老鏡設備庫
                 Section {
                     if manualLenses.isEmpty {
                         Text("尚未建立任何手動鏡頭")
