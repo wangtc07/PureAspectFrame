@@ -85,8 +85,12 @@ public struct SettingsView: View {
             }
             .presentationDetents([.medium])
             .frame(minWidth: 400, minHeight: 300)
+            .macDismissOnOutsideClick {
+                showingAddLens = false
+            }
         }
         .frame(minWidth: 480, minHeight: 540)
+        .macDismissOnOutsideClick()
         #endif
     }
 

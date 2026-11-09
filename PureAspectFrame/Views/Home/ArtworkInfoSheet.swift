@@ -35,6 +35,7 @@ public struct ArtworkInfoSheet: View {
             infoListContent
         }
         .frame(minWidth: 420, minHeight: 480)
+        .macDismissOnOutsideClick()
         #endif
     }
 

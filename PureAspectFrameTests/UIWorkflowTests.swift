@@ -1362,6 +1362,198 @@ struct UIWorkflowTests {
         #expect(secondRunCount == 0)
         #expect(try context.fetch(FetchDescriptor<ArtworkRecord>()).count == 1)
     }
+
+    // MARK: - macOS 單張預覽無移動淡出、懸浮視窗外部點擊關閉、編輯器內嵌主畫面
+
+    @MainActor
+    @Test func testArtworkDetailPreviewDismissPolicyAndEditorHandoff() {
+        #expect(ArtworkDetailPreviewView.usesFlybackDismissAnimation(isMacOS: true) == false)
+        #expect(ArtworkDetailPreviewView.usesFlybackDismissAnimation(isMacOS: false) == true)
+        #expect(ArtworkDetailPreviewView.shouldAllowPullDownDismiss(isMacOS: true) == false)
+        #expect(ArtworkDetailPreviewView.shouldAllowPullDownDismiss(isMacOS: false) == true)
+
+        var openedSession: EditSession? = nil
+        var openedRecordID: UUID? = nil
+        let record = ArtworkRecord(title: "Leica Q3", storagePolicy: .settingsOnly)
+        let preview = ArtworkDetailPreviewView(
+            record: record,
+            onDismiss: {},
+            onOpenEditor: { session, target in
+                openedSession = session
+                openedRecordID = target.id
+            }
+        )
+        let demoEntry = PhotoEntry(pixelSize: CGSize(width: 400, height: 300), cgImage: DemoImageProvider.makeDemoImage(width: 400, height: 300))
+        preview.onOpenEditor?(EditSession(entries: [demoEntry]), record)
+        #expect(openedSession != nil)
+        #expect(openedRecordID == record.id)
+    }
+
+    @MainActor
+    @Test func testEditorViewAndQuickImportMainWindowHandoffCallbacks() {
+        var didDismissEditor = false
+        let img = makeTestImage()
+        let entry = PhotoEntry(pixelSize: CGSize(width: 800, height: 600), cgImage: img)
+        let session = EditSession(entries: [entry])
+        let editor = EditorView(session: session) {
+            didDismissEditor = true
+        }
+        editor.onDismiss?()
+        #expect(didDismissEditor == true)
+
+        var handedOffSession: EditSession? = nil
+        let template = FrameTemplate(name: "Polaroid Test", canvasRatio: .ig4x5)
+        let preset = QuickImportPresetItem.fromTemplate(template)
+        let quickView = QuickImportView(
+            entries: [entry],
+            initialPreset: preset,
+            onOpenFullEditor: { handedOff in
+                handedOffSession = handedOff
+            }
+        )
+        let constructed = QuickImportView.makeEditorSession(
+            entries: [entry],
+            activeSourceImage: img,
+            activeExif: ExifMetadata(),
+            preset: preset
+        )
+        #expect(constructed.entries.count == 1)
+        #expect(constructed.displayedDocument.layers.photo.imageRatio == preset.document?.layers.photo.imageRatio)
+        quickView.onOpenFullEditor?(constructed)
+        #expect(handedOffSession != nil)
+    }
+
+    @Test func testMacSheetOutsideClickPolicy() {
+        let outsideFramePoint = CGPoint(x: 40, y: 40)
+        let insideFramePoint = CGPoint(x: 400, y: 400)
+        let sheetFrame = CGRect(x: 200, y: 200, width: 500, height: 400)
+
+        // 1. 點在父視窗且在懸浮視窗框外、本身是最上層 sheet 時：應退出
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == true)
+
+        // 2. 點在懸浮視窗框內：不可退出
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: true,
+            isClickInAncestorSheetChain: false,
+            screenClickPoint: insideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: insideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+
+        // 3. 主視窗本身 (hasSheetParent == false，例如主畫面內嵌編輯器)：絕不可因點外部退出
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: false,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+
+        // 4. 上方有第二層子彈窗（例如單張預覽打開作品資訊、設定打開新增老鏡）：下層不可退出
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: true,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+
+        // 5. 有 NSOpenPanel / NSAlert 等 App modal 對話框或 Popover 打開時：不可誤關下方懸浮視窗
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: true,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: true,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: true,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+
+        // 6. 點擊其他外部 App（非本視窗祖先鏈，例如導出開啟 Finder）：不可退出
+        #expect(MacSheetOutsideClickPolicy.shouldDismiss(
+            isWindowVisible: true,
+            hasSheetParent: true,
+            hasAttachedChildSheet: false,
+            hasOtherAppModalWindow: false,
+            hasVisiblePopover: false,
+            isClickInSameWindow: false,
+            isClickInAncestorSheetChain: false,
+            screenClickPoint: outsideFramePoint,
+            targetWindowFrame: sheetFrame
+        ) == false)
+
+        // 7. 懸浮視窗自適應尺寸：寬視窗使用 idealSize；半螢幕窄視窗 (如 714x900) 內縮留出可點擊退出的外部區域
+        let idealPreview = CGSize(width: 1040, height: 760)
+        let minPreview = CGSize(width: 540, height: 460)
+        let wideSheet = MacFloatingSheetLayoutPolicy.size(
+            for: CGSize(width: 1280, height: 850),
+            idealSize: idealPreview,
+            minSize: minPreview
+        )
+        #expect(wideSheet == idealPreview)
+
+        let halfScreenSheet = MacFloatingSheetLayoutPolicy.size(
+            for: CGSize(width: 714, height: 900),
+            idealSize: idealPreview,
+            minSize: minPreview
+        )
+        #expect(halfScreenSheet.width <= 714 - 72)
+        #expect(halfScreenSheet.height == 760)
+
+        let compactSheet = MacFloatingSheetLayoutPolicy.size(
+            for: CGSize(width: 500, height: 600),
+            idealSize: idealPreview,
+            minSize: minPreview
+        )
+        #expect(compactSheet.width <= 500 - 32)
+        #expect(compactSheet.height <= 600 - 32)
+    }
 }
 
 

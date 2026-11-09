@@ -105,6 +105,7 @@ public struct ShareActivityView: View {
             .padding(20)
         }
         .frame(minWidth: 480, minHeight: 370)
+        .macDismissOnOutsideClick()
     }
 
     private func saveToFolder() {

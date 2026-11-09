@@ -583,6 +583,7 @@ public struct SNSPreviewView: View {
             previewContent
         }
         .frame(minWidth: 440, minHeight: 680)
+        .macDismissOnOutsideClick()
         #endif
     }
 

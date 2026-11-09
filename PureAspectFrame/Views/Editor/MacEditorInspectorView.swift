@@ -25,6 +25,8 @@ public struct MacEditorInspectorView: View {
     @State private var editingTemplateID: UUID?
     @State private var editingTemplateName: String = ""
 
+    public var panelWidth: CGFloat
+
     /// 新增資訊列時的優先插槽順序（最多可同時加入 8 個位置）
     private static let preferredInfoSlots: [InfoSlot] = [
         .frameBottom, .frameTop, .frameLeft, .frameRight,
@@ -34,18 +36,20 @@ public struct MacEditorInspectorView: View {
     public init(
         session: EditSession,
         isCollapsed: Binding<Bool>,
-        currentLevel: Binding<EditorBottomLevel>
+        currentLevel: Binding<EditorBottomLevel>,
+        panelWidth: CGFloat = 320
     ) {
         self.session = session
         self._isCollapsed = isCollapsed
         self._currentLevel = currentLevel
+        self.panelWidth = panelWidth
     }
 
     public var body: some View {
         HStack(spacing: 0) {
             if !isCollapsed {
                 inspectorAccordionPanel
-                    .frame(width: 320)
+                    .frame(width: panelWidth)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 

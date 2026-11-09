@@ -22,6 +22,7 @@ public struct ArtworkDetailPreviewView: View {
     private let initialArtworkID: UUID
     public var onDismiss: (() -> Void)?
     public var onReEdit: ((ArtworkRecord, PlatformImage?) -> Void)?
+    public var onOpenEditor: ((EditSession, ArtworkRecord) -> Void)?
     public var onDelete: ((ArtworkRecord) -> Void)?
 
     /// 當前正在檢視的作品 ID
@@ -77,6 +78,7 @@ public struct ArtworkDetailPreviewView: View {
         cardFrames: [UUID: CGRect] = [:],
         onDismiss: (() -> Void)? = nil,
         onReEdit: ((ArtworkRecord, PlatformImage?) -> Void)? = nil,
+        onOpenEditor: ((EditSession, ArtworkRecord) -> Void)? = nil,
         onDelete: ((ArtworkRecord) -> Void)? = nil
     ) {
         self.initialArtworkID = record.id
@@ -84,6 +86,7 @@ public struct ArtworkDetailPreviewView: View {
         self.cardFrames = cardFrames
         self.onDismiss = onDismiss
         self.onReEdit = onReEdit
+        self.onOpenEditor = onOpenEditor
         self.onDelete = onDelete
     }
 
@@ -104,6 +107,30 @@ public struct ArtworkDetailPreviewView: View {
     }
 
     // MARK: - 下滑手勢計算（對齊 iOS 系統相簿與 ChekiLens）
+    public static func usesFlybackDismissAnimation(
+        isMacOS: Bool = {
+            #if os(macOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
+    ) -> Bool {
+        !isMacOS
+    }
+
+    public static func shouldAllowPullDownDismiss(
+        isMacOS: Bool = {
+            #if os(macOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
+    ) -> Bool {
+        !isMacOS
+    }
+
     public static func calculateBackdropOpacity(dragY: CGFloat, isDraggingDown: Bool) -> Double {
         guard isDraggingDown else { return 1.0 }
         let positiveY = max(0, dragY)
@@ -262,10 +289,13 @@ public struct ArtworkDetailPreviewView: View {
         #if os(macOS)
         .onHover { isHoveringMacPreview = $0 }
         #endif
+        .macDismissOnOutsideClick {
+            performBackDismiss()
+        }
         .modifier(ArtworkDetailMacInteractionsModifier(
             canPrevious: currentIndex > 0,
             canNext: currentIndex + 1 < allArtworks.count,
-            hasModalPresented: showingInfoSheet || editingSession != nil || showingDeleteAlert,
+            hasModalPresented: showingInfoSheet || editingSession != nil || showingDeleteAlert || showingShareSheet,
             onPrevious: {
                 guard currentIndex > 0 else { return }
                 selectFilmstripItem(allArtworks[currentIndex - 1])
@@ -278,6 +308,9 @@ public struct ArtworkDetailPreviewView: View {
                 if let activeRecord = currentRecord {
                     exportArtwork(activeRecord)
                 }
+            },
+            onDismiss: {
+                performBackDismiss()
             }
         ))
         .sheet(isPresented: $showingInfoSheet) {
@@ -318,6 +351,9 @@ public struct ArtworkDetailPreviewView: View {
         }) { session in
             EditorView(session: session)
                 .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+                .macDismissOnOutsideClick {
+                    editingSession = nil
+                }
         }
         #endif
         .onAppear {
@@ -487,8 +523,8 @@ public struct ArtworkDetailPreviewView: View {
                     return
                 }
 
-                // 2. 下拉手勢判定優先權：只要手指朝下移動（dy > 0 且 dy > abs(dx) * 0.55，或 dy > 14），立即進入下拉返回模式
-                if dy > 0 && (dy > abs(dx) * 0.55 || dy > 14) {
+                // 2. 下拉手勢判定優先權：僅 iOS 支援下滑返回首頁卡片；macOS 不執行移動淡出手勢
+                if Self.shouldAllowPullDownDismiss(), dy > 0 && (dy > abs(dx) * 0.55 || dy > 14) {
                     dragAxisLock = .vertical
                     isDraggingDownToDismiss = true
                     dismissDragOffset = CGSize(width: dx, height: dy)
@@ -498,7 +534,7 @@ public struct ArtworkDetailPreviewView: View {
                 // 3. 判斷水平滑動或鎖定
                 if dragAxisLock == nil {
                     if abs(dx) > 6 || abs(dy) > 6 {
-                        if dy > 0 && dy > abs(dx) * 0.5 {
+                        if Self.shouldAllowPullDownDismiss(), dy > 0 && dy > abs(dx) * 0.5 {
                             dragAxisLock = .vertical
                             isDraggingDownToDismiss = true
                             dismissDragOffset = CGSize(width: dx, height: dy)
@@ -512,7 +548,7 @@ public struct ArtworkDetailPreviewView: View {
                 }
 
                 if dragAxisLock == .vertical {
-                    if dy > 0 || isDraggingDownToDismiss {
+                    if Self.shouldAllowPullDownDismiss(), (dy > 0 || isDraggingDownToDismiss) {
                         isDraggingDownToDismiss = true
                         dismissDragOffset = CGSize(width: dx, height: max(-10, dy))
                     }
@@ -522,7 +558,7 @@ public struct ArtworkDetailPreviewView: View {
                 guard dragAxisLock == .horizontal else { return }
 
                 // 水平滑動時若使用者突然朝下拖曳 (dy > 24 且 dy > abs(dx) * 1.2)，轉向為下拉返回
-                if dy > 24 && dy > abs(dx) * 1.2 {
+                if Self.shouldAllowPullDownDismiss(), dy > 24 && dy > abs(dx) * 1.2 {
                     dragAxisLock = .vertical
                     horizontalDragOffset = 0
                     isDraggingDownToDismiss = true
@@ -869,6 +905,10 @@ public struct ArtworkDetailPreviewView: View {
 
     private func performAnimatedDismiss() {
         guard !isDismissing else { return }
+        guard Self.usesFlybackDismissAnimation() else {
+            performDismiss()
+            return
+        }
         let target = currentTargetTransform()
         
         let currentDragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
@@ -893,6 +933,10 @@ public struct ArtworkDetailPreviewView: View {
 
     private func performBackDismiss() {
         guard !isDismissing else { return }
+        guard Self.usesFlybackDismissAnimation() else {
+            performDismiss()
+            return
+        }
         let target = currentTargetTransform()
         
         dismissAnimScale = 1.0
@@ -971,10 +1015,14 @@ public struct ArtworkDetailPreviewView: View {
         #endif
         Task {
             let session = await ArtworkEditSessionBuilder.makeSessionAsync(for: record)
-            self.editingSession = session
             self.isPreparingEdit = false
-            let img = loadUIImage(for: record)
-            onReEdit?(record, img)
+            if let onOpenEditor {
+                onOpenEditor(session, record)
+            } else {
+                self.editingSession = session
+                let img = loadUIImage(for: record)
+                onReEdit?(record, img)
+            }
         }
     }
 
@@ -1028,6 +1076,7 @@ private struct ArtworkDetailMacInteractionsModifier: ViewModifier {
     let onPrevious: () -> Void
     let onNext: () -> Void
     let onExport: () -> Void
+    let onDismiss: () -> Void
 
     #if os(macOS)
     @FocusState private var isFocused: Bool
@@ -1060,6 +1109,11 @@ private struct ArtworkDetailMacInteractionsModifier: ViewModifier {
             .onKeyPress(.return) {
                 guard !hasModalPresented else { return .ignored }
                 onExport()
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !hasModalPresented else { return .ignored }
+                onDismiss()
                 return .handled
             }
         #else

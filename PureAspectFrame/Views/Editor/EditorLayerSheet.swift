@@ -57,6 +57,7 @@ public struct EditorLayerSheet: View {
         }
         .presentationDetents([.medium, .large])
         .frame(minWidth: 380, minHeight: 360)
+        .macDismissOnOutsideClick()
         #endif
     }
 

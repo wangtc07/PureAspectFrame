@@ -82,8 +82,23 @@ public struct MacHomeView: View {
     @State private var hoveredArtworkID: UUID? = nil
     @State private var hoveredTemplateID: UUID? = nil
     @State private var hoveredLensID: UUID? = nil
+    @State private var windowContentSize: CGSize = .zero
 
     public static let showsArtworkCardTextLabels: Bool = false
+
+    public static func floatingSheetSize(
+        for windowSize: CGSize,
+        idealSize: CGSize,
+        minSize: CGSize,
+        margin: CGFloat = 72
+    ) -> CGSize {
+        MacFloatingSheetLayoutPolicy.size(
+            for: windowSize,
+            idealSize: idealSize,
+            minSize: minSize,
+            margin: margin
+        )
+    }
 
     public init() {}
 
@@ -113,6 +128,80 @@ public struct MacHomeView: View {
     }
 
     public var body: some View {
+        let quickSheetSize = Self.floatingSheetSize(
+            for: windowContentSize,
+            idealSize: CGSize(width: 980, height: 720),
+            minSize: CGSize(width: 540, height: 460)
+        )
+        let previewSheetSize = Self.floatingSheetSize(
+            for: windowContentSize,
+            idealSize: CGSize(width: 1040, height: 760),
+            minSize: CGSize(width: 540, height: 460)
+        )
+
+        Group {
+            if let session = activeEditSession {
+                EditorView(session: session) {
+                    activeEditSession = nil
+                    ArtworkPreviewImageCache.clear()
+                }
+                .id(session.id)
+            } else {
+                homeSplitView
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+            windowContentSize = newSize
+        }
+        .onAppear {
+            FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: modelContext)
+        }
+        .sheet(item: $quickImportPayload) { payload in
+            QuickImportView(
+                entries: payload.entries,
+                initialPreset: payload.preset,
+                onOpenFullEditor: { session in
+                    quickImportPayload = nil
+                    activeEditSession = session
+                }
+            )
+            .frame(width: quickSheetSize.width, height: quickSheetSize.height)
+        }
+        .sheet(isPresented: $showingQuickImportTemplatePicker) {
+            MacQuickImportTemplatePickerView { selectedPreset in
+                openFilePickerForQuickImport(with: selectedPreset)
+            }
+        }
+        .sheet(item: $previewingArtwork) { record in
+            ArtworkDetailPreviewView(
+                record: record,
+                onDismiss: { previewingArtwork = nil },
+                onOpenEditor: { session, _ in
+                    previewingArtwork = nil
+                    activeEditSession = session
+                },
+                onDelete: { target in
+                    deleteSingleArtwork(target)
+                    previewingArtwork = nil
+                }
+            )
+            .frame(width: previewSheetSize.width, height: previewSheetSize.height)
+        }
+        .sheet(item: $infoArtwork) { record in
+            ArtworkInfoSheet(record: record)
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showingShareSheet) {
+            ShareActivityView(activityItems: exportItems)
+                .macDismissOnOutsideClick {
+                    showingShareSheet = false
+                }
+        }
+    }
+
+    private var homeSplitView: some View {
         NavigationSplitView {
             sidebarContent
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
@@ -152,45 +241,6 @@ public struct MacHomeView: View {
                     Label("設定", systemImage: "gearshape")
                 }
             }
-        }
-        .onAppear {
-            FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: modelContext)
-        }
-        .sheet(item: $activeEditSession) { session in
-            EditorView(session: session)
-                .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
-        }
-        .sheet(item: $quickImportPayload) { payload in
-            QuickImportView(
-                entries: payload.entries,
-                initialPreset: payload.preset
-            )
-            .frame(minWidth: 860, idealWidth: 980, minHeight: 640, idealHeight: 720)
-        }
-        .sheet(isPresented: $showingQuickImportTemplatePicker) {
-            MacQuickImportTemplatePickerView { selectedPreset in
-                openFilePickerForQuickImport(with: selectedPreset)
-            }
-        }
-        .sheet(item: $previewingArtwork) { record in
-            ArtworkDetailPreviewView(
-                record: record,
-                onDismiss: { previewingArtwork = nil },
-                onDelete: { target in
-                    deleteSingleArtwork(target)
-                    previewingArtwork = nil
-                }
-            )
-            .frame(minWidth: 900, idealWidth: 1040, minHeight: 660, idealHeight: 760)
-        }
-        .sheet(item: $infoArtwork) { record in
-            ArtworkInfoSheet(record: record)
-        }
-        .sheet(isPresented: $showingSettings) {
-            SettingsView()
-        }
-        .sheet(isPresented: $showingShareSheet) {
-            ShareActivityView(activityItems: exportItems)
         }
     }
 
@@ -735,6 +785,9 @@ public struct MacHomeView: View {
                 .padding(20)
             }
             .frame(width: 380)
+            .macDismissOnOutsideClick {
+                showingAddLens = false
+            }
         }
     }
 

@@ -179,6 +179,7 @@ public struct MacQuickImportTemplatePickerView: View {
             dismiss()
             return .handled
         }
+        .macDismissOnOutsideClick()
     }
     
     // MARK: - 輔助方法

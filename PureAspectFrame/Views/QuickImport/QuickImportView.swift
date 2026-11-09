@@ -43,28 +43,45 @@ public struct QuickImportView: View {
     @AppStorage(StoragePolicy.defaultStoragePolicyKey) private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    public var onOpenFullEditor: ((EditSession) -> Void)?
     
-    public init(sourceImage: Binding<CGImage>, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
+    public init(
+        sourceImage: Binding<CGImage>,
+        exifMetadata: ExifMetadata,
+        initialPreset: QuickImportPresetItem? = nil,
+        onOpenFullEditor: ((EditSession) -> Void)? = nil
+    ) {
         self._sourceImage = sourceImage
         self.exifMetadata = exifMetadata
         self.batchEntries = []
         self.initialPreset = initialPreset
+        self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
     }
     
-    public init(sourceImage: CGImage, exifMetadata: ExifMetadata, initialPreset: QuickImportPresetItem? = nil) {
+    public init(
+        sourceImage: CGImage,
+        exifMetadata: ExifMetadata,
+        initialPreset: QuickImportPresetItem? = nil,
+        onOpenFullEditor: ((EditSession) -> Void)? = nil
+    ) {
         self._sourceImage = .constant(sourceImage)
         self.exifMetadata = exifMetadata
         self.batchEntries = []
         self.initialPreset = initialPreset
+        self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
     }
     
-    public init(entries: [PhotoEntry], initialPreset: QuickImportPresetItem? = nil) {
+    public init(
+        entries: [PhotoEntry],
+        initialPreset: QuickImportPresetItem? = nil,
+        onOpenFullEditor: ((EditSession) -> Void)? = nil
+    ) {
         let first = entries.first
         let cg = first?.cgImage ?? DemoImageProvider.makeDemoImage()
         let exif = first?.exif ?? ExifMetadata()
@@ -72,6 +89,7 @@ public struct QuickImportView: View {
         self.exifMetadata = exif
         self.batchEntries = entries
         self.initialPreset = initialPreset
+        self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
@@ -201,7 +219,13 @@ public struct QuickImportView: View {
                 }
 
                 Button {
-                    showingFullEditor = true
+                    if let onOpenFullEditor {
+                        let session = makeFullEditorSession()
+                        dismiss()
+                        onOpenFullEditor(session)
+                    } else {
+                        showingFullEditor = true
+                    }
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .semibold))
@@ -224,6 +248,7 @@ public struct QuickImportView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
+        .macDismissOnOutsideClick()
         .modifier(QuickImportMacInteractionsModifier(
             isBatchMode: isBatchMode,
             canPrevious: currentBatchIndex > 0,
@@ -231,7 +256,8 @@ public struct QuickImportView: View {
             showingFullEditor: showingFullEditor,
             onPrevious: { switchToBatchPhoto(index: currentBatchIndex - 1) },
             onNext: { switchToBatchPhoto(index: currentBatchIndex + 1) },
-            onExport: { performQuickExport() }
+            onExport: { performQuickExport() },
+            onDismiss: { dismiss() }
         ))
             #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
@@ -241,6 +267,9 @@ public struct QuickImportView: View {
             .sheet(isPresented: $showingFullEditor) {
                 fullEditorDestination
                     .frame(minWidth: 980, idealWidth: 1120, minHeight: 700, idealHeight: 780)
+                    .macDismissOnOutsideClick {
+                        showingFullEditor = false
+                    }
             }
             #endif
             .sheet(isPresented: $showingShareSheet) {
@@ -276,19 +305,37 @@ public struct QuickImportView: View {
     }
     
     // MARK: - 微調編輯目的地
-    @ViewBuilder
-    private var fullEditorDestination: some View {
-        let doc = selectedPresetItem.document ?? FrameDocument()
-        if isBatchMode {
-            EditorView(session: EditSession(entries: batchEntries, document: doc))
+    public static func makeEditorSession(
+        entries: [PhotoEntry],
+        activeSourceImage: CGImage,
+        activeExif: ExifMetadata,
+        preset: QuickImportPresetItem
+    ) -> EditSession {
+        let doc = preset.document ?? FrameDocument()
+        if showsBatchTemplateThumbnailStrip(forEntryCount: entries.count) {
+            return EditSession(entries: entries, document: doc)
         } else {
             let entry = PhotoEntry(
                 pixelSize: CGSize(width: activeSourceImage.width, height: activeSourceImage.height),
                 exif: activeExif,
                 cgImage: activeSourceImage
             )
-            EditorView(session: EditSession(entries: [entry], document: doc))
+            return EditSession(entries: [entry], document: doc)
         }
+    }
+
+    public func makeFullEditorSession() -> EditSession {
+        Self.makeEditorSession(
+            entries: batchEntries,
+            activeSourceImage: activeSourceImage,
+            activeExif: activeExif,
+            preset: selectedPresetItem
+        )
+    }
+
+    @ViewBuilder
+    private var fullEditorDestination: some View {
+        EditorView(session: makeFullEditorSession())
     }
     
     // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
@@ -856,6 +903,7 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
     let onPrevious: () -> Void
     let onNext: () -> Void
     let onExport: () -> Void
+    let onDismiss: () -> Void
 
     #if os(macOS)
     @FocusState private var isFocused: Bool
@@ -888,6 +936,11 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
             .onKeyPress(.return) {
                 guard !showingFullEditor else { return .ignored }
                 onExport()
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !showingFullEditor else { return .ignored }
+                onDismiss()
                 return .handled
             }
         #else

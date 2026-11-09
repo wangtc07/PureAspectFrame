@@ -153,10 +153,12 @@ public struct EditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \FrameTemplate.createdAt, order: .reverse) private var savedTemplates: [FrameTemplate]
+    public var onDismiss: (() -> Void)?
 
     // MARK: - 主建構子
-    public init(session: EditSession) {
+    public init(session: EditSession, onDismiss: (() -> Void)? = nil) {
         self._session = State(initialValue: session)
+        self.onDismiss = onDismiss
     }
 
     // MARK: - 相容建構子 (供 HomeView, QuickImportView, ContentView 使用)
@@ -207,8 +209,13 @@ public struct EditorView: View {
             let safeTop = max(rootGeo.safeAreaInsets.top, 54.0)
             let safeBottom = max(rootGeo.safeAreaInsets.bottom, 20.0)
             #else
-            let safeTop = max(rootGeo.safeAreaInsets.top, 12.0)
+            // macOS 內嵌於主視窗時不忽略頂部標題列安全區，從 contentLayoutRect（紅黃綠燈下方）起算，僅保留 12pt 頂邊間距
+            let safeTop: CGFloat = 12.0
             let safeBottom = max(rootGeo.safeAreaInsets.bottom, 16.0)
+            let isCompactMacWidth = rootGeo.size.width < 820
+            let macInspectorWidth: CGFloat = isCompactMacWidth ? 280 : 320
+            let macTopBarSpacing: CGFloat = isCompactMacWidth ? 8 : 12
+            let macTopBarHPadding: CGFloat = isCompactMacWidth ? 12 : 16
             #endif
             let keyboardInset = Self.keyboardContentInset(overlap: keyboardOverlap)
             let bottomPadding = max(keyboardInset, safeBottom)
@@ -218,7 +225,6 @@ public struct EditorView: View {
             HStack(spacing: 0) {
                 ZStack(alignment: .top) {
                     Color(nsColor: .windowBackgroundColor)
-                        .ignoresSafeArea()
 
                     VStack(spacing: 0) {
                         Color.clear
@@ -264,7 +270,11 @@ public struct EditorView: View {
                     }
 
                     VStack(spacing: 0) {
-                        topNavigationBar(safeTop: safeTop)
+                        topNavigationBar(
+                            safeTop: safeTop,
+                            spacing: macTopBarSpacing,
+                            horizontalPadding: macTopBarHPadding
+                        )
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(2)
 
@@ -291,10 +301,10 @@ public struct EditorView: View {
                 MacEditorInspectorView(
                     session: session,
                     isCollapsed: $isBottomPanelCollapsed,
-                    currentLevel: $currentLevel
+                    currentLevel: $currentLevel,
+                    panelWidth: macInspectorWidth
                 )
             }
-            .ignoresSafeArea()
             .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
                 guard abs(height - bottomChromeHeight) > 0.5 else { return }
                 var transaction = Transaction()
@@ -395,8 +405,8 @@ public struct EditorView: View {
             }
             #endif
         }
-        .ignoresSafeArea()
         #if os(iOS)
+        .ignoresSafeArea()
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .onAppear {
@@ -451,9 +461,17 @@ public struct EditorView: View {
         ) {
             Button("放棄變更並離開", role: .destructive) {
                 session.leave()
-                dismiss()
+                performDismiss()
             }
             Button("繼續編輯", role: .cancel) { }
+        }
+    }
+
+    private func performDismiss() {
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
         }
     }
 
@@ -518,15 +536,19 @@ public struct EditorView: View {
     }
 
     // MARK: - 頂部導覽列 (E18, E20, 嚴格避讓瀏海與狀態列)
-    private func topNavigationBar(safeTop: CGFloat) -> some View {
-        HStack(spacing: 12) {
+    private func topNavigationBar(
+        safeTop: CGFloat,
+        spacing: CGFloat = 12,
+        horizontalPadding: CGFloat = 16
+    ) -> some View {
+        HStack(spacing: spacing) {
             // 最左邊 X 按鈕：關閉，不儲存
             Button {
                 if session.hasActiveToolDraft {
                     showingLeaveConfirmation = true
                 } else {
                     session.leave()
-                    dismiss()
+                    performDismiss()
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -652,7 +674,7 @@ public struct EditorView: View {
             .accessibilityLabel("儲存並關閉")
             .accessibilityIdentifier("editor_save_and_dismiss_button")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, horizontalPadding)
         .padding(.top, safeTop + Self.topBarExtraTopPadding)
         .padding(.bottom, Self.topBarBottomPadding)
     }
@@ -665,10 +687,10 @@ public struct EditorView: View {
             do {
                 try await session.save(recordingIn: modelContext)
                 session.leave()
-                dismiss()
+                performDismiss()
             } catch {
                 session.leave()
-                dismiss()
+                performDismiss()
             }
             isSaving = false
         }
@@ -758,6 +780,10 @@ public struct EditorView: View {
         }
         .presentationDetents([.medium, .large])
         .frame(minWidth: 460, minHeight: 460)
+        .macDismissOnOutsideClick {
+            editingTemplateID = nil
+            showingTemplateSheet = false
+        }
         #endif
     }
 

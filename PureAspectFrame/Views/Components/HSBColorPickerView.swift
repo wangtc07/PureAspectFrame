@@ -63,6 +63,7 @@ public struct HSBColorPickerView: View {
         }
         .presentationDetents([.fraction(0.62), .large])
         .presentationDragIndicator(.visible)
+        .macDismissOnOutsideClick()
         .onAppear {
             syncRGBFromHSB()
         }

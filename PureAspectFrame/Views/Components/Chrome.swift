@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - 尺寸常數（全 App 遵照 Apple HIG 與 ChekiLens 設計風格）
 
@@ -786,6 +789,216 @@ public struct TemplateListThumbnailView: View {
             return ImageDecodingService.createOrientedCGImage(from: data)
         }
         return nil
+    }
+}
+
+// MARK: - macOS 懸浮視窗點選視窗外自動退出判定與監聽
+
+public enum MacSheetOutsideClickPolicy: Sendable {
+    public static func shouldDismiss(
+        isWindowVisible: Bool,
+        hasSheetParent: Bool,
+        hasAttachedChildSheet: Bool,
+        hasOtherAppModalWindow: Bool,
+        hasVisiblePopover: Bool,
+        isClickInSameWindow: Bool,
+        isClickInAncestorSheetChain: Bool,
+        screenClickPoint: CGPoint,
+        targetWindowFrame: CGRect
+    ) -> Bool {
+        guard isWindowVisible else { return false }
+        guard hasSheetParent else { return false }
+        guard !hasAttachedChildSheet else { return false }
+        guard !hasOtherAppModalWindow else { return false }
+        guard !hasVisiblePopover else { return false }
+        guard !isClickInSameWindow else { return false }
+        guard isClickInAncestorSheetChain else { return false }
+        guard !targetWindowFrame.contains(screenClickPoint) else { return false }
+        return true
+    }
+}
+
+public enum MacFloatingSheetLayoutPolicy: Sendable {
+    /// 計算 macOS 懸浮視窗自適應尺寸：確保即使父視窗較窄（如半螢幕分割視窗）時，懸浮視窗仍可完整容納於父視窗內並於四周保留可點擊的外部退出區域。
+    public static func size(
+        for windowSize: CGSize,
+        idealSize: CGSize,
+        minSize: CGSize,
+        margin: CGFloat = 72
+    ) -> CGSize {
+        guard windowSize.width > 0, windowSize.height > 0 else {
+            return idealSize
+        }
+        let capW = max(360, windowSize.width - 32)
+        let capH = max(320, windowSize.height - 32)
+        let targetW = min(idealSize.width, max(minSize.width, windowSize.width - margin))
+        let targetH = min(idealSize.height, max(minSize.height, windowSize.height - margin))
+        return CGSize(
+            width: min(targetW, capW),
+            height: min(targetH, capH)
+        )
+    }
+}
+
+#if os(macOS)
+private final class MacOutsideClickMonitorHostView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange?(window)
+    }
+}
+
+private struct MacSheetOutsideClickRepresentable: NSViewRepresentable {
+    var onOutsideClick: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onOutsideClick: onOutsideClick)
+    }
+
+    func makeNSView(context: Context) -> MacOutsideClickMonitorHostView {
+        let view = MacOutsideClickMonitorHostView()
+        let coordinator = context.coordinator
+        coordinator.onOutsideClick = onOutsideClick
+        view.onWindowChange = { [weak coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: MacOutsideClickMonitorHostView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onOutsideClick = onOutsideClick
+        nsView.onWindowChange = { [weak coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        if coordinator.attachedWindow !== nsView.window {
+            coordinator.attach(to: nsView.window)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: MacOutsideClickMonitorHostView, coordinator: Coordinator) {
+        nsView.onWindowChange = nil
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator {
+        var onOutsideClick: () -> Void
+        weak var attachedWindow: NSWindow?
+        nonisolated(unsafe) private var monitor: Any?
+
+        init(onOutsideClick: @escaping () -> Void) {
+            self.onOutsideClick = onOutsideClick
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        func attach(to window: NSWindow?) {
+            if let window, window === attachedWindow, monitor != nil {
+                return
+            }
+            detach()
+            // Note: viewDidMoveToWindow() fires BEFORE AppKit beginSheet sets window.sheetParent;
+            // sheetParent != nil is checked dynamically on every mouseDown in handleMouseDown(_:).
+            guard let window else { return }
+            attachedWindow = window
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self else { return event }
+                return self.handleMouseDown(event)
+            }
+        }
+
+        func detach() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            attachedWindow = nil
+        }
+
+        private func handleMouseDown(_ event: NSEvent) -> NSEvent? {
+            guard let targetWindow = attachedWindow else { return event }
+            let clickedWindow = event.window
+
+            var isAncestor = false
+            if let clickedWindow, clickedWindow !== targetWindow {
+                var cursor = targetWindow.sheetParent
+                while let parent = cursor {
+                    if parent === clickedWindow || clickedWindow.parent === parent {
+                        isAncestor = true
+                        break
+                    }
+                    cursor = parent.sheetParent
+                }
+            }
+
+            let clickScreenPoint = clickedWindow?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+            let modalWin = NSApp.modalWindow
+            let hasOtherModal = (modalWin != nil && modalWin !== targetWindow)
+            let hasPopover = (targetWindow.childWindows ?? []).contains { child in
+                child.isVisible && String(describing: type(of: child)).localizedCaseInsensitiveContains("Popover")
+            }
+
+            let shouldDismiss = MacSheetOutsideClickPolicy.shouldDismiss(
+                isWindowVisible: targetWindow.isVisible,
+                hasSheetParent: targetWindow.sheetParent != nil,
+                hasAttachedChildSheet: targetWindow.attachedSheet != nil,
+                hasOtherAppModalWindow: hasOtherModal,
+                hasVisiblePopover: hasPopover,
+                isClickInSameWindow: clickedWindow === targetWindow,
+                isClickInAncestorSheetChain: isAncestor,
+                screenClickPoint: clickScreenPoint,
+                targetWindowFrame: targetWindow.frame
+            )
+
+            guard shouldDismiss else { return event }
+            DispatchQueue.main.async { [weak self] in
+                self?.onOutsideClick()
+            }
+            return nil
+        }
+    }
+}
+
+private struct MacSheetOutsideClickDismissModifier: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    var customAction: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content.background(
+            MacSheetOutsideClickRepresentable {
+                if let customAction {
+                    customAction()
+                } else {
+                    dismiss()
+                }
+            }
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        )
+    }
+}
+#endif
+
+public extension View {
+    @ViewBuilder
+    func macDismissOnOutsideClick(perform action: (() -> Void)? = nil) -> some View {
+        #if os(macOS)
+        modifier(MacSheetOutsideClickDismissModifier(customAction: action))
+        #else
+        self
+        #endif
     }
 }
 
