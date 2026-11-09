@@ -1134,6 +1134,88 @@ struct UIWorkflowTests {
         #expect(QuickImportView.showsBatchTemplateThumbnailStrip(forEntryCount: 5) == true)
         #expect(QuickImportView.batchTemplateStripBackgroundColor == BackgroundMode.stageDarkColor)
     }
+
+    @Test func testQuickImportTemplateThumbnailSizingAndLongEdgeMatch() {
+        // 1. 單張快速導出維持原尺寸 (78pt)，僅多張批次上方深灰區模板縮小：iOS 縮小 1/2 (39pt)，macOS 縮小 1/4 (58.5pt)
+        #expect(QuickImportView.templateThumbnailMaxEdge(isBatchMode: false, isMacOS: false) == 78)
+        #expect(QuickImportView.templateThumbnailMaxEdge(isBatchMode: false, isMacOS: true) == 78)
+        #expect(QuickImportView.templateThumbnailMaxEdge(isBatchMode: true, isMacOS: false) == 39)
+        #expect(QuickImportView.templateThumbnailMaxEdge(isBatchMode: true, isMacOS: true) == 58.5)
+
+        // 2. 外框須依實際圖片長寬比決定並讓長邊剛好吻合 maxEdge（消除固定盒造成的白邊/留白）
+        let landscape = QuickImportRendering.fittedThumbnailSize(pixelSize: CGSize(width: 160, height: 100), maxEdge: 39)
+        #expect(abs(landscape.width - 39) < 0.001)
+        #expect(abs(landscape.height - 24.375) < 0.001)
+
+        let portrait = QuickImportRendering.fittedThumbnailSize(pixelSize: CGSize(width: 120, height: 150), maxEdge: 58.5)
+        #expect(abs(portrait.height - 58.5) < 0.001)
+        #expect(abs(portrait.width - 46.8) < 0.001)
+    }
+
+    @MainActor
+    @Test func testQuickImportRenderingFirstImportedPhotoAndPickerPreviewUsesImportedPhoto() throws {
+        // 空清單時應安全回傳 nil，不崩潰
+        #expect(QuickImportRendering.firstImportedPhoto(from: []) == nil)
+
+        // 建立一張特殊寬高比 (3:1 橫圖 300x100) 的真實導入圖與 EXIF，確定與預設 Demo 假圖 (4:3 / 3:2) 截然不同
+        let firstCG = DemoImageProvider.makeBrightDemoImage(width: 300, height: 100)
+        let firstSourceData = try #require(ArtworkImageCacheService.makeJPEG(from: firstCG, maxDimension: 300, compressionQuality: 0.95))
+        var exif = ExifMetadata()
+        exif.make = "Ricoh"
+        exif.model = "GR III"
+        let exifData = try JSONEncoder().encode(exif)
+
+        let olderCG = DemoImageProvider.makeDarkDemoImage(width: 200, height: 200)
+        let olderData = try #require(ArtworkImageCacheService.makeJPEG(from: olderCG, maxDimension: 200, compressionQuality: 0.95))
+
+        let firstRecord = ArtworkRecord(
+            title: "First Imported",
+            storagePolicy: .settingsOnly,
+            sourceImageData: firstSourceData,
+            exifJSON: String(decoding: exifData, as: UTF8.self),
+            createdAt: Date(timeIntervalSince1970: 2000)
+        )
+        let olderRecord = ArtworkRecord(
+            title: "Older Imported",
+            storagePolicy: .fullImage,
+            sourceImageData: olderData,
+            createdAt: Date(timeIntervalSince1970: 1000)
+        )
+
+        let resolved = QuickImportRendering.firstImportedPhoto(from: [firstRecord, olderRecord])
+        let unwrapped = try #require(resolved)
+        // 必須取得首張導入原圖的 3:1 寬高比 (300x100) 與 EXIF
+        #expect(unwrapped.image.width == 300)
+        #expect(unwrapped.image.height == 100)
+        #expect(unwrapped.exif.make == "Ricoh")
+
+        // 原圖選項不得被套用預設 4:5 白邊，必須保持 3:1 (200x67) 並緊貼長邊
+        let origPreview = try #require(
+            QuickImportRendering.pickerPreviewImage(for: .original, artworks: [firstRecord, olderRecord], maxDimension: 200)
+        )
+        #expect(origPreview.width == 200)
+        #expect(origPreview.height < 80)
+
+        // 未儲存過預覽圖的模板（如預設 4:5 白邊）須使用 Mac 導入的第一張圖渲染 4:5
+        let builtInTemplate = FrameTemplate(name: "預設 4:5 白邊", canvasRatio: .ig4x5)
+        let builtInItem = QuickImportPresetItem.fromTemplate(builtInTemplate)
+        let builtInPreview = try #require(
+            QuickImportRendering.pickerPreviewImage(for: builtInItem, artworks: [firstRecord, olderRecord], maxDimension: 200)
+        )
+        #expect(builtInPreview.width == 160)
+        #expect(builtInPreview.height == 200)
+
+        // 若模板本身已儲存過自訂預覽圖（例如 1:1），須維持既有預覽圖不回退
+        let customCG = DemoImageProvider.makeDemoImage(width: 120, height: 120)
+        let customData = try #require(ArtworkImageCacheService.makeJPEG(from: customCG, maxDimension: 120, compressionQuality: 0.9))
+        let customTemplate = FrameTemplate(name: "Custom Square", previewImageData: customData)
+        let customItem = QuickImportPresetItem.fromTemplate(customTemplate)
+        let customPreview = try #require(
+            QuickImportRendering.pickerPreviewImage(for: customItem, artworks: [firstRecord, olderRecord], maxDimension: 200)
+        )
+        #expect(customPreview.width == 120)
+        #expect(customPreview.height == 120)
+    }
 }
 
 

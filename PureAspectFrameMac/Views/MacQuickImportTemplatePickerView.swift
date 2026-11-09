@@ -5,13 +5,15 @@ import SwiftData
 /// 快速導入前置模板選擇視窗（List 模式：支援上下切換、真實相片縮圖預覽、雙擊或確認按鈕選取）
 public struct MacQuickImportTemplatePickerView: View {
     @Query(sort: \FrameTemplate.createdAt, order: .reverse) private var savedTemplates: [FrameTemplate]
+    @Query(sort: \ArtworkRecord.createdAt, order: .reverse) private var artworks: [ArtworkRecord]
     @Environment(\.dismiss) private var dismiss
     
     var onSelectTemplate: (QuickImportPresetItem) -> Void
     
     @State private var selectedIndex: Int = 0
     @State private var hoveredIndex: Int? = nil
-    @State private var fallbackPreviews: [String: NSImage] = [:]
+    @State private var fallbackPreviews: [String: CGImage] = [:]
+    @State private var lastArtworkPreviewToken: String = ""
     
     public init(onSelectTemplate: @escaping (QuickImportPresetItem) -> Void) {
         self.onSelectTemplate = onSelectTemplate
@@ -67,15 +69,9 @@ public struct MacQuickImportTemplatePickerView: View {
                         let isHovered = (hoveredIndex == index)
 
                         HStack(spacing: 14) {
-                            // 左側：真實相片效果小縮圖
+                            // 左側：真實相片效果小縮圖（長邊緊貼 60pt 外框，無正方形多餘留白）
                             templateThumbnailView(for: preset)
                                 .frame(width: 60, height: 60)
-                                .background(Color(nsColor: .controlBackgroundColor))
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                                )
                             
                             // 中間：模板文字資訊
                             VStack(alignment: .leading, spacing: 4) {
@@ -219,37 +215,57 @@ public struct MacQuickImportTemplatePickerView: View {
     
     @ViewBuilder
     private func templateThumbnailView(for preset: QuickImportPresetItem) -> some View {
-        if let previewData = preset.template?.previewImageData,
-           let nsImage = NSImage(data: previewData) {
-            Image(nsImage: nsImage)
-                .resizable()
-                .scaledToFit()
-        } else if let cached = fallbackPreviews[preset.id] {
-            Image(nsImage: cached)
-                .resizable()
-                .scaledToFit()
-        } else {
-            // 即時以 Demo 照片生成預覽圖
-            ZStack {
-                Color(nsColor: .controlBackgroundColor)
-                Image(systemName: preset.isOriginal ? "photo" : "square.inset.filled")
-                    .font(.system(size: 24))
-                    .foregroundStyle(Color.accentColor.opacity(0.8))
-            }
-            .task {
-                generateFallbackPreview(for: preset)
+        let artworkToken = "\(artworks.first?.id.uuidString ?? "none")|\(artworks.count)"
+        Group {
+            if let cg = resolvedPreviewCGImage(for: preset) {
+                let fitted = QuickImportRendering.fittedThumbnailSize(
+                    pixelSize: CGSize(width: cg.width, height: cg.height),
+                    maxEdge: 60
+                )
+                Image(decorative: cg, scale: 1.0)
+                    .resizable()
+                    .frame(width: fitted.width, height: fitted.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                    }
+            } else {
+                // 尚未產生時以導入的第一張實拍圖（無導入才降級示範圖）生成預覽圖
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                .frame(width: 48, height: 60)
             }
         }
+        .task(id: "\(preset.id)|\(artworkToken)") {
+            generateFallbackPreview(for: preset, artworkToken: artworkToken)
+        }
+    }
+
+    private func resolvedPreviewCGImage(for preset: QuickImportPresetItem) -> CGImage? {
+        if let previewData = preset.template?.previewImageData,
+           let cg = ImageDecodingService.createOrientedCGImage(from: previewData) {
+            return cg
+        }
+        return fallbackPreviews[preset.id]
     }
     
-    private func generateFallbackPreview(for preset: QuickImportPresetItem) {
+    private func generateFallbackPreview(for preset: QuickImportPresetItem, artworkToken: String) {
+        if let previewData = preset.template?.previewImageData,
+           ImageDecodingService.createOrientedCGImage(from: previewData) != nil {
+            return
+        }
+        if lastArtworkPreviewToken != artworkToken {
+            fallbackPreviews.removeAll()
+            lastArtworkPreviewToken = artworkToken
+        }
         if fallbackPreviews[preset.id] != nil { return }
-        let doc = preset.document ?? QuickImportRendering.document(for: nil)
-        if let data = QuickImportRendering.generateTemplatePreviewData(document: doc),
-           let img = NSImage(data: data) {
-            DispatchQueue.main.async {
-                self.fallbackPreviews[preset.id] = img
-            }
+        if let cg = QuickImportRendering.pickerPreviewImage(for: preset, artworks: artworks, maxDimension: 240) {
+            fallbackPreviews[preset.id] = cg
         }
     }
 }

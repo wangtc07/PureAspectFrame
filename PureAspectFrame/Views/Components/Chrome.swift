@@ -702,3 +702,90 @@ public struct SettingsRowLabel: View {
     }
 }
 
+// MARK: - 畫布模板列表縮圖（無固定底盒留白，圖片長邊剛好吻合外框）
+
+public struct TemplateListThumbnailView: View {
+    public let template: FrameTemplate
+    public var maxEdge: CGFloat = 44
+    public var fallbackPhoto: CGImage? = nil
+    public var fallbackExif: ExifMetadata? = nil
+    public var artworks: [ArtworkRecord] = []
+
+    @State private var renderedCGImage: CGImage? = nil
+
+    public init(
+        template: FrameTemplate,
+        maxEdge: CGFloat = 44,
+        fallbackPhoto: CGImage? = nil,
+        fallbackExif: ExifMetadata? = nil,
+        artworks: [ArtworkRecord] = []
+    ) {
+        self.template = template
+        self.maxEdge = maxEdge
+        self.fallbackPhoto = fallbackPhoto
+        self.fallbackExif = fallbackExif
+        self.artworks = artworks
+    }
+
+    private var renderToken: String {
+        let previewHash = template.previewImageData?.count ?? 0
+        let photoID = fallbackPhoto.map { "\(ObjectIdentifier($0).hashValue)" }
+            ?? "\(artworks.first?.id.uuidString ?? "none")|\(artworks.count)"
+        return "\(template.id.uuidString)|\(previewHash)|\(photoID)|\(Int(maxEdge))"
+    }
+
+    public var body: some View {
+        let cornerRadius = min(6.0, max(3.5, (maxEdge * 0.12).rounded()))
+        ZStack {
+            if let cg = immediateOrRenderedCGImage {
+                let fitted = QuickImportRendering.fittedThumbnailSize(
+                    pixelSize: CGSize(width: cg.width, height: cg.height),
+                    maxEdge: maxEdge
+                )
+                Image(decorative: cg, scale: 1.0)
+                    .resizable()
+                    .frame(width: fitted.width, height: fitted.height)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                    }
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: maxEdge * 0.8, height: maxEdge)
+            }
+        }
+        .frame(width: maxEdge, height: maxEdge)
+        .task(id: renderToken) {
+            if let data = template.previewImageData,
+               let cg = ImageDecodingService.createOrientedCGImage(from: data) {
+                renderedCGImage = cg
+            } else if let fallbackPhoto {
+                renderedCGImage = QuickImportRendering.thumbnail(
+                    for: .fromTemplate(template),
+                    photo: fallbackPhoto,
+                    exif: fallbackExif,
+                    maxDimension: max(120, maxEdge * 2.5)
+                )
+            } else {
+                renderedCGImage = QuickImportRendering.pickerPreviewImage(
+                    for: .fromTemplate(template),
+                    artworks: artworks,
+                    maxDimension: max(120, maxEdge * 2.5)
+                )
+            }
+        }
+    }
+
+    private var immediateOrRenderedCGImage: CGImage? {
+        if let renderedCGImage {
+            return renderedCGImage
+        }
+        if let data = template.previewImageData {
+            return ImageDecodingService.createOrientedCGImage(from: data)
+        }
+        return nil
+    }
+}
+

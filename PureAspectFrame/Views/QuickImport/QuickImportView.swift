@@ -84,6 +84,20 @@ public struct QuickImportView: View {
         count > 1
     }
 
+    public static func templateThumbnailMaxEdge(
+        isBatchMode: Bool,
+        isMacOS: Bool = {
+            #if os(macOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
+    ) -> CGFloat {
+        guard isBatchMode else { return 78 }
+        return isMacOS ? 58.5 : 39
+    }
+
     public static let batchTemplateStripBackgroundColor: Color = BackgroundMode.stageDarkColor
 
     public static func templatePreviewSource(
@@ -387,14 +401,14 @@ public struct QuickImportView: View {
     // MARK: - 多張批次模板小圖選擇列（置於深灰區域）
     private var batchTemplateStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ForEach(availablePresets) { preset in
                     presetThumbnailCard(preset)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
         }
         .background(Self.batchTemplateStripBackgroundColor)
         .environment(\.colorScheme, .dark)
@@ -493,54 +507,61 @@ public struct QuickImportView: View {
         .buttonStyle(.chromePressable)
     }
     
-    // MARK: - 預設縮圖卡片（包含長按 ContextMenu 查看匯出設定）
+    // MARK: - 預設縮圖卡片（包含長按 ContextMenu 查看匯出設定；無白邊內距，長邊剛好吻合外框）
     @ViewBuilder
     private func presetThumbnailCard(_ preset: QuickImportPresetItem) -> some View {
         let isSelected = selectedPresetItem.id == preset.id
-        
+        let maxEdge = Self.templateThumbnailMaxEdge(isBatchMode: isBatchMode)
+        let cornerRadius = min(8.0, max(4.0, (maxEdge * 0.1).rounded()))
+        let borderWidth: CGFloat = isSelected ? (maxEdge <= 44 ? 1.8 : 2.2) : 0.75
+        let slotMinWidth: CGFloat = maxEdge <= 44 ? 44 : (isBatchMode ? 58 : 68)
+        let labelFontSize: CGFloat = (isBatchMode && maxEdge <= 44) ? 10 : 11
+
         Button {
             selectPreset(preset)
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: isBatchMode ? 4 : 6) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        #if canImport(UIKit)
-                        .fill(Color(uiColor: .secondarySystemBackground))
-                        #else
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                        #endif
-                    
                     if let thumb = thumbnailCache[preset.id] {
+                        let fittedSize = QuickImportRendering.fittedThumbnailSize(
+                            pixelSize: CGSize(width: thumb.width, height: thumb.height),
+                            maxEdge: maxEdge
+                        )
                         Image(decorative: thumb, scale: 1.0)
                             .resizable()
-                            .scaledToFit()
-                            .padding(4)
+                            .frame(width: fittedSize.width, height: fittedSize.height)
+                            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? Color.accentColor : Color.primary.opacity(0.22),
+                                        lineWidth: borderWidth
+                                    )
+                            }
+                            .shadow(
+                                color: isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
+                                radius: isBatchMode ? 3 : 5, x: 0, y: isBatchMode ? 1 : 2
+                            )
                     } else {
-                        ProgressView()
-                            .controlSize(.small)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: maxEdge * 0.8, height: maxEdge)
+                            .overlay {
+                                ProgressView()
+                                    .controlSize(maxEdge <= 44 ? .mini : .small)
+                            }
                     }
                 }
-                .frame(width: 64, height: 78)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? Color.accentColor : Color.primary.opacity(0.12),
-                            lineWidth: isSelected ? 2.5 : 0.6
-                        )
-                }
-                .shadow(
-                    color: isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
-                    radius: 5, x: 0, y: 2
-                )
-                
+                .frame(minWidth: slotMinWidth, minHeight: maxEdge, maxHeight: maxEdge)
+
                 Text(preset.name)
-                    .font(.caption2)
-                    .fontWeight(isSelected ? .bold : .medium)
+                    .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .lineLimit(1)
-                    .frame(width: 68)
+                    .frame(minWidth: slotMinWidth, maxWidth: isBatchMode ? 72 : 76)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, isBatchMode ? 2 : 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.chromePressable)
         .contextMenu {

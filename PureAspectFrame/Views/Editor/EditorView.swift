@@ -839,16 +839,12 @@ public struct EditorView: View {
                                     editingTemplateID = nil
                                 }
                             } else {
-                                if let data = template.previewImageData,
-                                   let platformImg = PlatformImage(data: data),
-                                   let cgImg = platformImg.platformCGImage {
-                                    Image(decorative: cgImg, scale: 1.0)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 44, height: 44)
-                                        .background(Color.primary.opacity(0.05))
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
+                                TemplateListThumbnailView(
+                                    template: template,
+                                    maxEdge: 44,
+                                    fallbackPhoto: session.currentEntry?.cgImage,
+                                    fallbackExif: session.currentEntry?.exif
+                                )
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(template.name)

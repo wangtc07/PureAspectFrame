@@ -578,15 +578,11 @@ public struct MacHomeView: View {
                             }
                             Spacer()
                         } else {
-                            if let data = template.previewImageData,
-                               let nsImage = NSImage(data: data) {
-                                Image(nsImage: nsImage)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.primary.opacity(0.05))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            }
+                            TemplateListThumbnailView(
+                                template: template,
+                                maxEdge: 44,
+                                artworks: artworks
+                            )
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(template.name)
@@ -632,7 +628,12 @@ public struct MacHomeView: View {
         let finalName = trimmed.isEmpty ? "新畫布模板 \(templates.count + 1)" : trimmed
         let defaultDoc = FrameDocument()
         let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
-        let previewData = QuickImportRendering.generateTemplatePreviewData(document: defaultDoc)
+        let imported = QuickImportRendering.firstImportedPhoto(from: artworks)
+        let previewData = QuickImportRendering.generateTemplatePreviewData(
+            document: defaultDoc,
+            photo: imported?.image,
+            exif: imported?.exif
+        )
         let tpl = FrameTemplate(
             name: finalName,
             documentJSON: json,

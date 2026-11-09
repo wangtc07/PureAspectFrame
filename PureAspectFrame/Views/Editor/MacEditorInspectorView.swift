@@ -1197,15 +1197,12 @@ public struct MacEditorInspectorView: View {
                                         editingTemplateID = nil
                                     }
                                 } else {
-                                    if let previewData = template.previewImageData,
-                                       let nsImage = NSImage(data: previewData) {
-                                        Image(nsImage: nsImage)
-                                            .resizable()
-                                            .scaledToFit()
-                                            .frame(width: 28, height: 28)
-                                            .background(Color.primary.opacity(0.05))
-                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                    }
+                                    TemplateListThumbnailView(
+                                        template: template,
+                                        maxEdge: 28,
+                                        fallbackPhoto: session.currentEntry?.cgImage,
+                                        fallbackExif: session.currentEntry?.exif
+                                    )
 
                                     Text(template.name)
                                         .font(.system(size: 12, weight: .medium))

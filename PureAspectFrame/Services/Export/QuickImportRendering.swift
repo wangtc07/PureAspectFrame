@@ -237,6 +237,52 @@ public nonisolated enum QuickImportRendering {
         return ImageRendererService.render(scene: scene, photo: photo, scale: 1.0, drawGuides: false, finishedPhoto: nil)
     }
 
+    /// 計算等比例縮放後，長邊剛好等於 maxEdge 的顯示尺寸（用於緊貼外框、消除多餘留白）
+    public static func fittedThumbnailSize(pixelSize: CGSize, maxEdge: CGFloat) -> CGSize {
+        guard pixelSize.width > 0, pixelSize.height > 0, maxEdge > 0 else {
+            let side = max(0, maxEdge)
+            return CGSize(width: side, height: side)
+        }
+        let longEdge = max(pixelSize.width, pixelSize.height)
+        let scale = maxEdge / longEdge
+        return CGSize(width: pixelSize.width * scale, height: pixelSize.height * scale)
+    }
+
+    /// 取得已導入作品中的第一張真實相片（優先未加框原圖 sourceImageData，確保不套娃雙層白邊）
+    @MainActor
+    public static func firstImportedPhoto(from artworks: [ArtworkRecord]) -> (image: CGImage, exif: ExifMetadata)? {
+        for record in artworks {
+            if let sourceData = record.sourceImageData,
+               let cg = ImageDecodingService.createOrientedCGImage(from: sourceData) {
+                return (cg, record.exif)
+            }
+        }
+        for record in artworks {
+            if let fallbackData = record.displayPreviewData,
+               let cg = ImageDecodingService.createOrientedCGImage(from: fallbackData) {
+                return (cg, record.exif)
+            }
+        }
+        return nil
+    }
+
+    /// 為模板選擇清單生成預覽圖：優先保留儲存模板時的實景預覽；若尚未有預覽（如原圖、內建模板），改用已導入的第一張實拍圖渲染
+    @MainActor
+    public static func pickerPreviewImage(
+        for item: QuickImportPresetItem,
+        artworks: [ArtworkRecord],
+        maxDimension: CGFloat = 240
+    ) -> CGImage? {
+        if let previewData = item.template?.previewImageData,
+           let cg = ImageDecodingService.createOrientedCGImage(from: previewData) {
+            return cg
+        }
+        let imported = firstImportedPhoto(from: artworks)
+        let sourcePhoto = imported?.image ?? DemoImageProvider.makeDemoImage(width: 800, height: 533)
+        let exif = imported?.exif ?? DemoImageProvider.demoExif
+        return thumbnail(for: item, photo: sourcePhoto, exif: exif, maxDimension: maxDimension)
+    }
+
     /// 為畫布模板生成實際照片效果的預覽縮圖 Data（長邊 240px JPEG）
     @MainActor
     public static func generateTemplatePreviewData(
