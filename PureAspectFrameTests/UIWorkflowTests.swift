@@ -896,16 +896,47 @@ struct UIWorkflowTests {
 
     // MARK: - 快速導入與導出 (Quick Import / Quick Export) 規格測試
     @Test func testQuickImportInitialStateIsOriginalPhoto() {
-        // 初始狀態：不套用任何預設，首項為原圖
-        let presets = QuickImportPresetItem.availablePresets(savedTemplates: [])
-        #expect(presets.first?.isOriginal == true)
-        #expect(presets.first?.name == "原圖")
-        #expect(presets.first?.document == nil)
-        
-        // 次項為內建預設 4:5 白邊
-        #expect(presets.count >= 2)
-        #expect(presets[1].name.contains("預設"))
-        #expect(presets[1].document != nil)
+        // 無已儲存模板（或使用者已清空模板庫）時，不應強行塞回「預設 4:5 白邊」，首項且僅為「原圖」
+        let presetsEmpty = QuickImportPresetItem.availablePresets(savedTemplates: [])
+        #expect(presetsEmpty.count == 1)
+        #expect(presetsEmpty.first?.isOriginal == true)
+        #expect(presetsEmpty.first?.name == "原圖")
+        #expect(presetsEmpty.first?.document == nil)
+
+        // 當模板庫含有已儲存模板時，原圖在首位、後續依序帶出已存模板
+        let defaultDoc = QuickImportRendering.document(for: nil)
+        let builtInTemplate = FrameTemplate(
+            name: "預設 4:5 白邊",
+            canvasRatio: .ig4x5,
+            internalRatio: .square1x1,
+            borderSettings: BorderSettings(),
+            backgroundMode: .white,
+            document: defaultDoc,
+            isBuiltIn: true
+        )
+        let presetsWithTemplates = QuickImportPresetItem.availablePresets(savedTemplates: [builtInTemplate])
+        #expect(presetsWithTemplates.count == 2)
+        #expect(presetsWithTemplates[0].isOriginal == true)
+        #expect(presetsWithTemplates[1].name == "預設 4:5 白邊")
+        #expect(presetsWithTemplates[1].document != nil)
+    }
+
+    @Test func testQuickImportBatchEntriesAndMultiEntryEditSession() {
+        let img1 = makeTestImage()
+        let img2 = makeTestImage()
+        let entry1 = PhotoEntry(pixelSize: CGSize(width: 800, height: 600), cgImage: img1)
+        let entry2 = PhotoEntry(pixelSize: CGSize(width: 800, height: 600), cgImage: img2)
+
+        // 1. 多選快速導入視圖初始化不應崩潰且維持正確張數
+        let quickView = QuickImportView(entries: [entry1, entry2])
+        #expect(quickView.batchEntries.count == 2)
+
+        // 2. 多選自訂編輯階段應保留全部相片並預選首張
+        let session = EditSession(entries: [entry1, entry2])
+        #expect(session.entries.count == 2)
+        #expect(session.selectedPhotoID == entry1.id)
+        session.selectedPhotoID = entry2.id
+        #expect(session.currentEntry?.id == entry2.id)
     }
 
     @Test func testQuickImportFastSlicesRendersWithoutGrain() {
@@ -1030,12 +1061,16 @@ struct UIWorkflowTests {
         let container = try ModelContainer(for: schema, configurations: [config])
         let context = container.mainContext
 
+        let suiteName = "testFrameTemplateSeeding_\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
         // Initial fetch is empty
         let fetchDesc = FetchDescriptor<FrameTemplate>()
         #expect(try context.fetch(fetchDesc).isEmpty)
 
         // Run seed logic
-        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context)
+        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context, userDefaults: isolatedDefaults)
 
         // Verify "預設 4:5 白邊" is created and marked as builtIn
         let templates = try context.fetch(fetchDesc)
@@ -1046,9 +1081,17 @@ struct UIWorkflowTests {
         #expect(default4x5?.document.layers.borders.first?.sizing.ratioSizing?.aspect == .r4x5)
 
         // Run seed again to ensure idempotency (no duplicates)
-        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context)
+        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context, userDefaults: isolatedDefaults)
         let templatesAfter = try context.fetch(fetchDesc)
         #expect(templatesAfter.count == templates.count)
+
+        // After user deletes all templates, re-running seed must NOT resurrect built-in templates
+        for item in templatesAfter {
+            context.delete(item)
+        }
+        try context.save()
+        FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: context, userDefaults: isolatedDefaults)
+        #expect(try context.fetch(fetchDesc).isEmpty)
     }
 }
 

@@ -138,19 +138,7 @@ public struct MacEditorInspectorView: View {
         tooltip: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(0.85))
-                .frame(width: 36, height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help(tooltip)
+        MacToolStripHoverButton(icon: icon, tooltip: tooltip, action: action)
     }
 
     // MARK: - 2. 右側主編輯面板（320pt・第二級一般霧面 Matte Surface）
@@ -164,19 +152,11 @@ public struct MacEditorInspectorView: View {
 
                 Spacer()
 
-                Button {
+                headerIconButton(icon: "chevron.right.2", help: "收合面板") {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         isCollapsed = true
                     }
-                } label: {
-                    Image(systemName: "chevron.right.2")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                 }
-                .buttonStyle(.plain)
-                .help("收合面板")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -277,7 +257,7 @@ public struct MacEditorInspectorView: View {
                             .padding(.vertical, 4)
                             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.chromePressable)
                         .disabled(locked || !photo.imageRatio.canRotate)
                         .opacity(locked || !photo.imageRatio.canRotate ? 0.4 : 1)
                     }
@@ -423,7 +403,7 @@ public struct MacEditorInspectorView: View {
                                 .padding(.vertical, 4)
                                 .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.chromePressable)
                             .disabled(isFollowing || !ratioSizing.aspect.canRotate)
                             .opacity(isFollowing || !ratioSizing.aspect.canRotate ? 0.4 : 1)
                         }
@@ -533,7 +513,7 @@ public struct MacEditorInspectorView: View {
                             )
                             .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.chromePressable)
                     .popover(
                         isPresented: Binding(
                             get: { activeColorPickerBorderID == ring.id },
@@ -584,7 +564,7 @@ public struct MacEditorInspectorView: View {
                                 }
                             )
                         )
-                        .frame(width: 360, height: 380)
+                        .frame(width: 360, height: 430)
                     }
                 }
 
@@ -639,7 +619,7 @@ public struct MacEditorInspectorView: View {
                         )
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .popover(isPresented: $showingBackgroundColorPicker) {
                     HSBColorPickerView(
                         hue: Binding(
@@ -685,7 +665,7 @@ public struct MacEditorInspectorView: View {
                             }
                         )
                     )
-                    .frame(width: 360, height: 380)
+                    .frame(width: 360, height: 430)
                 }
             }
 
@@ -931,14 +911,9 @@ public struct MacEditorInspectorView: View {
                 .font(.system(size: 12))
 
                 if session.displayedDocument.signatureImagePNG != nil {
-                    Button {
+                    headerIconButton(icon: "xmark", isDestructive: true, help: "移除簽名圖片") {
                         performImmediateEdit { $0.document.signatureImagePNG = nil }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .help("移除簽名圖片")
                 }
 
                 PhotosPicker(selection: $signaturePickerItem, matching: .images) {
@@ -947,7 +922,7 @@ public struct MacEditorInspectorView: View {
                         .padding(6)
                         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .help("上傳透明 PNG 簽名檔")
             }
         }
@@ -1122,7 +1097,7 @@ public struct MacEditorInspectorView: View {
                             in: RoundedRectangle(cornerRadius: 5)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.chromePressable)
                 }
 
                 if output.filmGrain.isOn {
@@ -1215,32 +1190,41 @@ public struct MacEditorInspectorView: View {
                                             commitTemplateRename(template)
                                         }
 
-                                    headerIconButton(icon: "checkmark", help: "確認名稱") {
+                                    RowIconActionButton(systemName: "checkmark", tint: .accentColor, size: 28, helpText: "確認名稱") {
                                         commitTemplateRename(template)
                                     }
-                                    headerIconButton(icon: "xmark", help: "取消") {
+                                    RowIconActionButton(systemName: "xmark", size: 28, helpText: "取消") {
                                         editingTemplateID = nil
                                     }
                                 } else {
+                                    if let previewData = template.previewImageData,
+                                       let nsImage = NSImage(data: previewData) {
+                                        Image(nsImage: nsImage)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.primary.opacity(0.05))
+                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    }
+
                                     Text(template.name)
                                         .font(.system(size: 12, weight: .medium))
                                         .lineLimit(1)
 
                                     Spacer(minLength: 4)
 
-                                    headerIconButton(icon: "pencil", help: "修改模板名稱") {
+                                    RowIconActionButton(systemName: "pencil", size: 28, helpText: "修改模板名稱") {
                                         editingTemplateID = template.id
                                         editingTemplateName = template.name
                                     }
 
-                                    matteOptionPill(title: "套用", isSelected: false) {
+                                    CapsuleActionButton("套用", style: .prominent, height: 28) {
                                         performImmediateEdit { snapshot in
                                             snapshot.apply(template: template.document)
                                         }
                                     }
-                                    .frame(width: 44)
 
-                                    headerIconButton(icon: "trash", help: "刪除模板") {
+                                    RowIconActionButton(systemName: "trash", isDestructive: true, size: 28, helpText: "刪除模板") {
                                         modelContext.delete(template)
                                         try? modelContext.save()
                                     }
@@ -1249,7 +1233,7 @@ public struct MacEditorInspectorView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(Color.primary.opacity(0.04))
                             )
                         }
@@ -1349,7 +1333,7 @@ public struct MacEditorInspectorView: View {
                         headerIconButton(icon: "arrow.counterclockwise", help: "重設此項", action: onReset)
                     }
                     if let onRemove {
-                        headerIconButton(icon: "xmark", help: "移除此圖層", action: onRemove)
+                        headerIconButton(icon: "xmark", isDestructive: true, help: "移除此圖層", action: onRemove)
                     }
                 }
             }
@@ -1370,17 +1354,8 @@ public struct MacEditorInspectorView: View {
         }
     }
 
-    private func headerIconButton(icon: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
-                .contentShape(RoundedRectangle(cornerRadius: 4))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+    private func headerIconButton(icon: String, isDestructive: Bool = false, help: String, action: @escaping () -> Void) -> some View {
+        MacInspectorHeaderIconButton(icon: icon, isDestructive: isDestructive, help: help, action: action)
     }
 
     /// 圖 3 樣式滑桿列：左標籤 + 中間滑桿 + 右側深灰霧面數值框
@@ -1436,29 +1411,7 @@ public struct MacEditorInspectorView: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button {
-            guard !disabled else { return }
-            action()
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.85))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isSelected ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: 0.8)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
+        MacMatteOptionPill(title: title, isSelected: isSelected, isDisabled: disabled, action: action)
     }
 
     private func matteActionButton(
@@ -1466,29 +1419,7 @@ public struct MacEditorInspectorView: View {
         icon: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        MacMatteActionButton(title: title, icon: icon, action: action)
     }
 
     private func colorSwatchButton(
@@ -1499,16 +1430,7 @@ public struct MacEditorInspectorView: View {
         let isSelected = abs(color.red - current.red) < 0.02
             && abs(color.green - current.green) < 0.02
             && abs(color.blue - current.blue) < 0.02
-        return Button(action: action) {
-            Circle()
-                .fill(Color(red: color.red, green: color.green, blue: color.blue))
-                .frame(width: 22, height: 22)
-                .overlay(
-                    Circle()
-                        .strokeBorder(isSelected ? Color.accentColor : Color.gray.opacity(0.45), lineWidth: isSelected ? 2 : 1)
-                )
-        }
-        .buttonStyle(.plain)
+        return MacColorSwatchButton(color: color, isSelected: isSelected, action: action)
     }
 
     // MARK: - 動作與狀態輔助函式
@@ -1684,6 +1606,172 @@ public struct MacEditorInspectorView: View {
         case .frameLeft: return "邊框・左"
         case .frameRight: return "邊框・右"
         }
+    }
+}
+
+// MARK: - 面板專屬 Hover 霧面輔助元件（維持純霧面層級，不嵌套玻璃）
+
+private struct MacToolStripHoverButton: View {
+    let icon: String
+    let tooltip: String
+    let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.85))
+                .frame(width: 36, height: 36)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(isHovered ? 0.14 : 0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.0), lineWidth: 0.6)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+        .help(tooltip)
+    }
+}
+
+private struct MacInspectorHeaderIconButton: View {
+    let icon: String
+    var isDestructive: Bool = false
+    let help: String
+    let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isDestructive ? (isHovered ? .red : .red.opacity(0.8)) : (isHovered ? .primary : .secondary))
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isDestructive ? Color.red.opacity(isHovered ? 0.20 : 0.08) : Color.primary.opacity(isHovered ? 0.14 : 0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isDestructive ? Color.red.opacity(isHovered ? 0.30 : 0.12) : Color.primary.opacity(isHovered ? 0.16 : 0.06),
+                            lineWidth: 0.5
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
+private struct MacMatteOptionPill: View {
+    let title: String
+    let isSelected: Bool
+    var isDisabled: Bool = false
+    let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button {
+            guard !isDisabled else { return }
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(isHovered ? 1.0 : 0.85))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(
+                            isSelected
+                                ? Color.accentColor.opacity(isHovered ? 0.24 : 0.16)
+                                : Color.primary.opacity(isHovered ? 0.12 : 0.06)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? Color.accentColor.opacity(0.75)
+                                : Color.primary.opacity(isHovered ? 0.20 : 0.08),
+                            lineWidth: 0.8
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1)
+    }
+}
+
+private struct MacMatteActionButton: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.primary.opacity(isHovered ? 0.14 : 0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isHovered ? 0.22 : 0.10), lineWidth: 0.6)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct MacColorSwatchButton: View {
+    let color: RGBColor
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(Color(red: color.red, green: color.green, blue: color.blue))
+                .frame(width: 22, height: 22)
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            isSelected ? Color.accentColor : Color.gray.opacity(isHovered ? 0.85 : 0.45),
+                            lineWidth: isSelected ? 2 : (isHovered ? 1.5 : 1)
+                        )
+                )
+                .scaleEffect(isHovered ? 1.08 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
     }
 }
 #endif

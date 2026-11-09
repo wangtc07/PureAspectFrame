@@ -283,16 +283,35 @@ public struct ChromeGlassGroup<Content: View>: View {
     }
 }
 
-// MARK: - 精緻按下反饋按鈕樣式 (平滑微縮放與輕微半透明，避免觸發全列重新繪製與閃爍)
+// MARK: - 精緻按下與 Hover 反饋按鈕樣式 (平滑微縮放與懸停高亮，避免觸發全列重新繪製與閃爍)
+
+private struct ChromePressableWrapper: View {
+    let configuration: ButtonStyle.Configuration
+    var hoverScale: CGFloat
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        configuration.label
+            .brightness(isHovered && !configuration.isPressed ? 0.06 : 0.0)
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? hoverScale : 1.0))
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
 
 public struct ChromePressableButtonStyle: ButtonStyle {
-    public init() {}
+    public var hoverScale: CGFloat
+
+    public init(hoverScale: CGFloat = 1.04) {
+        self.hoverScale = hoverScale
+    }
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1.0)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        ChromePressableWrapper(configuration: configuration, hoverScale: hoverScale)
     }
 }
 
@@ -326,8 +345,256 @@ public struct ChromeCircleButton: View {
                 .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
                 .liquidGlassCircle(size: ChromeMetrics.circle, ink: ink)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.chromePressable)
         .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+// MARK: - 統一彈窗關閉按鈕（左上角圓形 X 按鈕＋Hover 效果）
+
+public struct ChromeSheetCloseButton: View {
+    public var size: CGFloat = 32
+    public var accessibilityLabel: String = "關閉"
+    public let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    public init(
+        size: CGFloat = 32,
+        accessibilityLabel: String = "關閉",
+        action: @escaping () -> Void
+    ) {
+        self.size = size
+        self.accessibilityLabel = accessibilityLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .frame(width: size, height: size)
+                .background(
+                    Circle()
+                        .fill(Color.primary.opacity(isHovered ? 0.14 : 0.08))
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(isHovered ? 0.18 : 0.08), lineWidth: 0.6)
+                )
+                .contentShape(Circle())
+                .scaleEffect(isHovered ? 1.05 : 1.0)
+                .animation(.easeOut(duration: 0.15), value: isHovered)
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+        .help(accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+// MARK: - 統一彈窗頂部導覽列（左上固定 X 關閉按鈕 + 標題 + 選填右側動作）
+
+public struct ChromeSheetHeader<Trailing: View>: View {
+    public let title: String
+    public var subtitle: String? = nil
+    public let onClose: () -> Void
+    private let trailing: Trailing
+
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        onClose: @escaping () -> Void,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.onClose = onClose
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            ChromeSheetCloseButton(action: onClose)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            trailing
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+// MARK: - 統一列表操作圖示按鈕（修改 / 刪除 / 最愛等：32pt 標準好按熱區＋霧面底色＋Hover 回饋）
+
+public struct RowIconActionButton: View {
+    public let systemName: String
+    public var isDestructive: Bool = false
+    public var tint: Color? = nil
+    public var size: CGFloat = 32
+    public var helpText: String
+    public let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    public init(
+        systemName: String,
+        isDestructive: Bool = false,
+        tint: Color? = nil,
+        size: CGFloat = 32,
+        helpText: String,
+        action: @escaping () -> Void
+    ) {
+        self.systemName = systemName
+        self.isDestructive = isDestructive
+        self.tint = tint
+        self.size = size
+        self.helpText = helpText
+        self.action = action
+    }
+
+    private var iconColor: Color {
+        if let tint { return tint }
+        if isDestructive { return .red }
+        return isHovered ? .primary : .secondary
+    }
+
+    private var fillColor: Color {
+        if isDestructive {
+            return Color.red.opacity(isHovered ? 0.22 : 0.10)
+        }
+        return Color.primary.opacity(isHovered ? 0.14 : 0.07)
+    }
+
+    private var borderColor: Color {
+        if isDestructive {
+            return Color.red.opacity(isHovered ? 0.35 : 0.16)
+        }
+        return Color.primary.opacity(isHovered ? 0.18 : 0.08)
+    }
+
+    public var body: some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.42, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: size, height: size)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(fillColor)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.6)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .scaleEffect(isHovered ? 1.05 : 1.0)
+                .animation(.easeOut(duration: 0.15), value: isHovered)
+        }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
+// MARK: - 統一膠囊/圓角主動作按鈕（高度 32pt 與圖示鈕齊高＋Hover 質感）
+
+public struct CapsuleActionButton: View {
+    public enum RoleStyle {
+        case prominent
+        case secondary
+        case destructive
+    }
+
+    public let title: String
+    public var systemImage: String? = nil
+    public var style: RoleStyle = .prominent
+    public var height: CGFloat = 32
+    public var isDisabled: Bool = false
+    public let action: () -> Void
+    @State private var isHovered: Bool = false
+
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        style: RoleStyle = .prominent,
+        height: CGFloat = 32,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.style = style
+        self.height = height
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .prominent: return .white
+        case .secondary: return .primary
+        case .destructive: return .red
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch style {
+        case .prominent:
+            return Color.accentColor.opacity(isHovered ? 0.88 : 1.0)
+        case .secondary:
+            return Color.primary.opacity(isHovered ? 0.14 : 0.08)
+        case .destructive:
+            return Color.red.opacity(isHovered ? 0.22 : 0.10)
+        }
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 12)
+            .frame(height: height)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(backgroundColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        style == .prominent ? Color.clear : (style == .destructive ? Color.red.opacity(0.22) : Color.primary.opacity(0.12)),
+                        lineWidth: 0.6
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .scaleEffect(isHovered && !isDisabled ? 1.02 : 1.0)
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+        }
+        .buttonStyle(.chromePressable)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1.0)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -336,6 +603,7 @@ public struct ChromeCircleButton: View {
 public struct CloseToolbarButton: View {
     public var accessibilityLabel: String = "取消"
     public let action: () -> Void
+    @State private var isHovered: Bool = false
 
     public init(accessibilityLabel: String = "取消", action: @escaping () -> Void) {
         self.accessibilityLabel = accessibilityLabel
@@ -345,7 +613,11 @@ public struct CloseToolbarButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
+                .scaleEffect(isHovered ? 1.08 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
         }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
         .accessibilityLabel(accessibilityLabel)
     }
 }
@@ -353,6 +625,7 @@ public struct CloseToolbarButton: View {
 public struct ConfirmToolbarButton: View {
     public var accessibilityLabel: String = "完成"
     public let action: () -> Void
+    @State private var isHovered: Bool = false
 
     public init(accessibilityLabel: String = "完成", action: @escaping () -> Void) {
         self.accessibilityLabel = accessibilityLabel
@@ -362,7 +635,11 @@ public struct ConfirmToolbarButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: "checkmark")
+                .scaleEffect(isHovered ? 1.08 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
         }
+        .buttonStyle(.chromePressable)
+        .onHover { isHovered = $0 }
         .accessibilityLabel(accessibilityLabel)
     }
 }

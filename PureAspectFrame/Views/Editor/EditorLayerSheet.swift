@@ -8,6 +8,9 @@ public struct EditorLayerSheet: View {
     var onSelectLayer: (LayerRef) -> Void
     var onSelectOutput: () -> Void
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @State private var editMode: EditMode = .inactive
+    #endif
 
     public init(
         session: EditSession,
@@ -20,7 +23,25 @@ public struct EditorLayerSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "圖層") {
+                dismiss()
+            } trailing: {
+                #if os(iOS)
+                CapsuleActionButton(
+                    editMode == .active ? "完成排序" : "編輯排序",
+                    style: editMode == .active ? .prominent : .secondary,
+                    height: 30
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        editMode = (editMode == .active) ? .inactive : .active
+                    }
+                }
+                #endif
+            }
+
+            Divider()
+
             List {
                 if session.displayedDocument.output.isAdded {
                     HStack(spacing: 12) {
@@ -53,6 +74,14 @@ public struct EditorLayerSheet: View {
 
                         Spacer()
 
+                        #if os(macOS)
+                        if ref != .photo {
+                            RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "移除此圖層") {
+                                deleteLayer(ref)
+                            }
+                        }
+                        #endif
+
                         Image(systemName: "chevron.right")
                             .font(.footnote)
                             .foregroundStyle(.tertiary)
@@ -70,27 +99,39 @@ public struct EditorLayerSheet: View {
                     moveLayers(from: source, to: destination)
                 }
             }
-            .navigationTitle("圖層")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
+            #else
+            .listStyle(.inset)
             #endif
-            .toolbar {
-                #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) {
-                    EditButton()
-                }
-                #endif
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        dismiss()
-                    }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
         #if os(macOS)
         .frame(minWidth: 380, minHeight: 360)
         #endif
+    }
+
+    private func deleteLayer(_ ref: LayerRef) {
+        switch ref {
+        case .photo:
+            break
+        case .border(let id):
+            session.edit { snapshot in
+                snapshot.document.layers.removeBorder(id)
+            }
+            session.commit()
+        case .info(let slot):
+            session.edit { snapshot in
+                snapshot.document.layers.removeInfo(slot)
+            }
+            session.commit()
+        case .split:
+            session.edit { snapshot in
+                snapshot.document.layers.setSplit(nil)
+            }
+            session.commit()
+        }
     }
 
     private func iconName(for ref: LayerRef) -> String {

@@ -559,7 +559,13 @@ public struct SNSPreviewView: View {
     }
     
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "SNS 發佈預覽") {
+                dismiss()
+            }
+
+            Divider()
+
             GeometryReader { geo in
                 let screenWidth = geo.size.width
                 VStack(spacing: 12) {
@@ -592,7 +598,7 @@ public struct SNSPreviewView: View {
                                 .foregroundStyle(isThreadsMerged ? Color.accentColor : Color.primary)
                                 .overlay(Capsule().stroke(isThreadsMerged ? Color.accentColor.opacity(0.4) : Color.primary.opacity(0.12), lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.chromePressable)
                             
                             Text("支援雙指在圖片上捏合 (Pinch) 或點擊上方按鈕，模擬 Threads 拼圖合體")
                                 .font(.caption2)
@@ -622,15 +628,6 @@ public struct SNSPreviewView: View {
             #else
             .background(Color(nsColor: .windowBackgroundColor))
             #endif
-            .navigationTitle("SNS 發佈預覽")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    CloseToolbarButton { dismiss() }
-                }
-            }
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 680)

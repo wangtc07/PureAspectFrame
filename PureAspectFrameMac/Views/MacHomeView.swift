@@ -79,6 +79,9 @@ public struct MacHomeView: View {
     @State private var editingTemplateName: String = ""
 
     @State private var isTargetedForDrop: Bool = false
+    @State private var hoveredArtworkID: UUID? = nil
+    @State private var hoveredTemplateID: UUID? = nil
+    @State private var hoveredLensID: UUID? = nil
 
     public init() {}
 
@@ -288,10 +291,9 @@ public struct MacHomeView: View {
         let allIDs = filteredArtworks.map(\.id)
         let isAllSelected = selectionState.isAllSelected(of: allIDs)
         return HStack(spacing: 12) {
-            Button(isAllSelected ? "取消全選" : "全選") {
+            CapsuleActionButton(isAllSelected ? "取消全選" : "全選", style: .secondary, height: 32) {
                 selectionState.toggleSelectAll(from: allIDs)
             }
-            .buttonStyle(.bordered)
 
             Text("已選取 \(selectionState.selectedIDs.count) 項")
                 .font(.subheadline)
@@ -299,21 +301,25 @@ public struct MacHomeView: View {
 
             Spacer()
 
-            Button {
+            CapsuleActionButton(
+                "批次導出",
+                systemImage: "square.and.arrow.up",
+                style: .prominent,
+                height: 32,
+                isDisabled: selectionState.selectedIDs.isEmpty
+            ) {
                 exportSelectedArtworks()
-            } label: {
-                Label("批次導出", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(selectionState.selectedIDs.isEmpty)
 
-            Button(role: .destructive) {
+            CapsuleActionButton(
+                "批次刪除",
+                systemImage: "trash",
+                style: .destructive,
+                height: 32,
+                isDisabled: selectionState.selectedIDs.isEmpty
+            ) {
                 deleteSelectedArtworks()
-            } label: {
-                Label("批次刪除", systemImage: "trash")
             }
-            .buttonStyle(.bordered)
-            .disabled(selectionState.selectedIDs.isEmpty)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
@@ -322,6 +328,7 @@ public struct MacHomeView: View {
 
     private func artworkCard(_ record: ArtworkRecord) -> some View {
         let isSelected = selectionState.isSelected(record.id)
+        let isHovered = (hoveredArtworkID == record.id)
         return VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topTrailing) {
                 ZStack {
@@ -361,28 +368,20 @@ public struct MacHomeView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
+                HStack(spacing: 6) {
                     Text(record.title.isEmpty ? "未命名作品" : record.title)
                         .font(.subheadline)
                         .fontWeight(.medium)
                         .lineLimit(1)
                     Spacer()
-                    Button {
-                        infoArtwork = record
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("作品資訊")
 
-                    Button {
-                        openEditor(for: record)
-                    } label: {
-                        Label("編輯", systemImage: "slider.horizontal.3")
-                            .font(.caption)
+                    RowIconActionButton(systemName: "info.circle", size: 28, helpText: "作品資訊") {
+                        infoArtwork = record
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+
+                    CapsuleActionButton("編輯", systemImage: "slider.horizontal.3", style: .prominent, height: 28) {
+                        openEditor(for: record)
+                    }
                 }
 
                 HStack {
@@ -407,10 +406,20 @@ public struct MacHomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(isSelected && isSelectMode ? Color.accentColor : Color.clear, lineWidth: 2)
+                .strokeBorder(
+                    (isSelected && isSelectMode)
+                        ? Color.accentColor
+                        : (isHovered ? Color.primary.opacity(0.22) : Color.clear),
+                    lineWidth: (isSelected && isSelectMode) ? 2 : 1
+                )
         )
-        .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+        .shadow(color: .black.opacity(isHovered ? 0.14 : 0.08), radius: isHovered ? 8 : 4, x: 0, y: isHovered ? 3 : 2)
+        .scaleEffect(isHovered ? 1.01 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onHover { hovering in
+            hoveredArtworkID = hovering ? record.id : (hoveredArtworkID == record.id ? nil : hoveredArtworkID)
+        }
         .onTapGesture {
             if isSelectMode {
                 selectionState.toggle(record.id)
@@ -517,17 +526,13 @@ public struct MacHomeView: View {
                 .frame(maxWidth: 360)
 
             HStack(spacing: 12) {
-                Button("快速導入預覽") {
+                CapsuleActionButton("快速導入預覽", systemImage: "bolt.fill", style: .secondary, height: 36) {
                     showingQuickImportTemplatePicker = true
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
 
-                Button("選擇相片編輯") {
+                CapsuleActionButton("選擇相片編輯", systemImage: "plus", style: .prominent, height: 36) {
                     openFilePicker(quickImport: false)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -546,12 +551,9 @@ public struct MacHomeView: View {
                     .onSubmit {
                         createDefaultMacTemplate()
                     }
-                Button {
+                CapsuleActionButton("新增預設模板", systemImage: "plus", style: .prominent, height: 32) {
                     createDefaultMacTemplate()
-                } label: {
-                    Label("新增預設模板", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
             }
             .padding(16)
 
@@ -559,7 +561,8 @@ public struct MacHomeView: View {
 
             List {
                 ForEach(templates) { template in
-                    HStack(spacing: 10) {
+                    let isHovered = (hoveredTemplateID == template.id)
+                    HStack(spacing: 12) {
                         if editingTemplateID == template.id {
                             TextField("模板名稱", text: $editingTemplateName)
                                 .textFieldStyle(.roundedBorder)
@@ -567,18 +570,24 @@ public struct MacHomeView: View {
                                 .onSubmit {
                                     commitMacTemplateRename(template)
                                 }
-                            Button("儲存") {
+                            RowIconActionButton(systemName: "checkmark", tint: .accentColor, helpText: "儲存名稱") {
                                 commitMacTemplateRename(template)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            Button("取消") {
+                            RowIconActionButton(systemName: "xmark", helpText: "取消") {
                                 editingTemplateID = nil
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                             Spacer()
                         } else {
+                            if let data = template.previewImageData,
+                               let nsImage = NSImage(data: data) {
+                                Image(nsImage: nsImage)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.primary.opacity(0.05))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(template.name)
                                     .font(.headline)
@@ -587,26 +596,26 @@ public struct MacHomeView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button {
+                            RowIconActionButton(systemName: "pencil", helpText: "修改模板名稱") {
                                 editingTemplateID = template.id
                                 editingTemplateName = template.name
-                            } label: {
-                                Image(systemName: "pencil")
                             }
-                            .buttonStyle(.borderless)
-                            .help("修改模板名稱")
 
-                            Button(role: .destructive) {
+                            RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除模板") {
                                 modelContext.delete(template)
                                 try? modelContext.save()
-                            } label: {
-                                Image(systemName: "trash")
                             }
-                            .buttonStyle(.borderless)
-                            .help("刪除模板")
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                    )
+                    .onHover { hovering in
+                        hoveredTemplateID = hovering ? template.id : (hoveredTemplateID == template.id ? nil : hoveredTemplateID)
+                    }
                 }
             }
             .overlay {
@@ -650,12 +659,9 @@ public struct MacHomeView: View {
                 Text("手動老鏡設備庫 (\(lenses.count))")
                     .font(.headline)
                 Spacer()
-                Button {
+                CapsuleActionButton("新增手動鏡頭", systemImage: "plus", style: .prominent, height: 32) {
                     showingAddLens = true
-                } label: {
-                    Label("新增手動鏡頭", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
             }
             .padding(16)
 
@@ -663,15 +669,16 @@ public struct MacHomeView: View {
 
             List {
                 ForEach(lenses) { lens in
+                    let isHovered = (hoveredLensID == lens.id)
                     HStack(spacing: 12) {
-                        Button {
+                        RowIconActionButton(
+                            systemName: lens.isFavorite ? "star.fill" : "star",
+                            tint: lens.isFavorite ? .yellow : nil,
+                            helpText: lens.isFavorite ? "取消最愛" : "設為最愛"
+                        ) {
                             lens.isFavorite.toggle()
                             try? modelContext.save()
-                        } label: {
-                            Image(systemName: lens.isFavorite ? "star.fill" : "star")
-                                .foregroundStyle(lens.isFavorite ? .yellow : .secondary)
                         }
-                        .buttonStyle(.borderless)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(lens.name)
@@ -681,16 +688,20 @@ public struct MacHomeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(role: .destructive) {
+                        RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除鏡頭") {
                             modelContext.delete(lens)
                             try? modelContext.save()
-                        } label: {
-                            Image(systemName: "trash")
                         }
-                        .buttonStyle(.borderless)
-                        .help("刪除鏡頭")
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                    )
+                    .onHover { hovering in
+                        hoveredLensID = hovering ? lens.id : (hoveredLensID == lens.id ? nil : hoveredLensID)
+                    }
                 }
             }
             .overlay {
@@ -701,27 +712,16 @@ public struct MacHomeView: View {
             }
         }
         .sheet(isPresented: $showingAddLens) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("新增手動老鏡")
-                    .font(.headline)
-
-                TextField("鏡頭名稱 (如 Summicron 35mm)", text: $newLensName)
-                    .textFieldStyle(.roundedBorder)
-                TextField("品牌 / 卡口 (如 Leica M)", text: $newLensBrand)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    TextField("焦距 (mm)", text: $newLensFocal)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("最大光圈 (如 2.0)", text: $newLensAperture)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                HStack {
-                    Spacer()
-                    Button("取消") {
-                        showingAddLens = false
-                    }
-                    Button("新增") {
+            VStack(spacing: 0) {
+                ChromeSheetHeader(title: "新增手動老鏡") {
+                    showingAddLens = false
+                } trailing: {
+                    CapsuleActionButton(
+                        "新增",
+                        style: .prominent,
+                        height: 32,
+                        isDisabled: newLensName.trimmingCharacters(in: .whitespaces).isEmpty
+                    ) {
                         let f = Double(newLensFocal) ?? 50
                         let a = Double(newLensAperture) ?? 1.4
                         let lens = ManualLens(name: newLensName, focalLength: f, maxAperture: a, brand: newLensBrand)
@@ -731,12 +731,25 @@ public struct MacHomeView: View {
                         newLensBrand = ""
                         showingAddLens = false
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(newLensName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    TextField("鏡頭名稱 (如 Summicron 35mm)", text: $newLensName)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("品牌 / 卡口 (如 Leica M)", text: $newLensBrand)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField("焦距 (mm)", text: $newLensFocal)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("最大光圈 (如 2.0)", text: $newLensAperture)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                .padding(20)
             }
-            .padding(20)
-            .frame(width: 360)
+            .frame(width: 380)
         }
     }
 

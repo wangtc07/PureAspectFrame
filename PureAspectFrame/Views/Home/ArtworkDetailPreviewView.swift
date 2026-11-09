@@ -68,6 +68,9 @@ public struct ArtworkDetailPreviewView: View {
     @State private var dismissAnimScale: CGFloat = 1.0
     @State private var dismissAnimOffset: CGSize = .zero
     @State private var dismissAnimCornerRadius: CGFloat = 0.0
+    #if os(macOS)
+    @State private var isHoveringMacPreview: Bool = false
+    #endif
 
     public init(
         record: ArtworkRecord,
@@ -206,6 +209,45 @@ public struct ArtworkDetailPreviewView: View {
                 }
                 .allowsHitTesting(!hideChrome)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: hideChrome)
+
+                #if os(macOS)
+                if !hideChrome && allArtworks.count > 1 {
+                    HStack {
+                        if currentIndex > 0 {
+                            Button {
+                                selectFilmstripItem(allArtworks[currentIndex - 1])
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+                            }
+                            .buttonStyle(.chromePressable)
+                            .help("上一張作品 (←)")
+                            .accessibilityLabel("上一張")
+                        }
+
+                        Spacer()
+
+                        if currentIndex + 1 < allArtworks.count {
+                            Button {
+                                selectFilmstripItem(allArtworks[currentIndex + 1])
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+                            }
+                            .buttonStyle(.chromePressable)
+                            .help("下一張作品 (→)")
+                            .accessibilityLabel("下一張")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .opacity(isHoveringMacPreview ? 1.0 : 0.72)
+                    .animation(.easeOut(duration: 0.16), value: isHoveringMacPreview)
+                }
+                #endif
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "photo")
@@ -217,6 +259,27 @@ public struct ArtworkDetailPreviewView: View {
                 }
             }
         }
+        #if os(macOS)
+        .onHover { isHoveringMacPreview = $0 }
+        #endif
+        .modifier(ArtworkDetailMacInteractionsModifier(
+            canPrevious: currentIndex > 0,
+            canNext: currentIndex + 1 < allArtworks.count,
+            hasModalPresented: showingInfoSheet || editingSession != nil || showingDeleteAlert,
+            onPrevious: {
+                guard currentIndex > 0 else { return }
+                selectFilmstripItem(allArtworks[currentIndex - 1])
+            },
+            onNext: {
+                guard currentIndex + 1 < allArtworks.count else { return }
+                selectFilmstripItem(allArtworks[currentIndex + 1])
+            },
+            onExport: {
+                if let activeRecord = currentRecord {
+                    exportArtwork(activeRecord)
+                }
+            }
+        ))
         .sheet(isPresented: $showingInfoSheet) {
             if let activeRecord = currentRecord {
                 ArtworkInfoSheet(record: activeRecord)
@@ -274,7 +337,7 @@ public struct ArtworkDetailPreviewView: View {
                     .foregroundStyle(.white)
                     .detailLiquidGlassCircle(size: ChromeMetrics.circle)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("返回")
             .accessibilityIdentifier("artwork_detail_back_button")
 
@@ -297,7 +360,7 @@ public struct ArtworkDetailPreviewView: View {
                 .padding(.vertical, 5)
                 .detailLiquidGlassCapsule()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("作品資訊")
             .accessibilityIdentifier("artwork_detail_date_pill")
 
@@ -318,7 +381,7 @@ public struct ArtworkDetailPreviewView: View {
                         .detailLiquidGlassCircle(size: ChromeMetrics.circle)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.chromePressable)
             .disabled(isPreparingEdit)
             .accessibilityLabel("編輯")
             .accessibilityIdentifier("artwork_detail_edit_button")
@@ -674,7 +737,7 @@ public struct ArtworkDetailPreviewView: View {
                             )
                             .opacity(isCurrent ? 1.0 : 0.56)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.chromePressable)
                         .id(stripItem.id)
                     }
                 }
@@ -707,7 +770,7 @@ public struct ArtworkDetailPreviewView: View {
                     .foregroundStyle(.white)
                     .detailLiquidGlassCircle(size: pillHeight)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("導出")
             .accessibilityIdentifier("artwork_detail_share_button")
 
@@ -726,7 +789,7 @@ public struct ArtworkDetailPreviewView: View {
                         .frame(width: 40, height: pillHeight)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .accessibilityLabel(record.isFavorite ? "取消最愛" : "最愛")
                 .accessibilityIdentifier("artwork_detail_favorite_button")
 
@@ -740,7 +803,7 @@ public struct ArtworkDetailPreviewView: View {
                         .frame(width: 40, height: pillHeight)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .accessibilityLabel("資訊")
                 .accessibilityIdentifier("artwork_detail_info_button")
             }
@@ -759,7 +822,7 @@ public struct ArtworkDetailPreviewView: View {
                     .foregroundStyle(.white)
                     .detailLiquidGlassCircle(size: pillHeight)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.chromePressable)
             .accessibilityLabel("刪除")
             .accessibilityIdentifier("artwork_detail_delete_button")
         }
@@ -870,10 +933,24 @@ public struct ArtworkDetailPreviewView: View {
     }
 
     private func exportArtwork(_ record: ArtworkRecord) {
+        #if os(macOS)
+        if let img = ArtworkExportHelper.exportImage(for: record),
+           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let written = ExportDirectoryService.shared.saveExportedImages(
+                [cg],
+                exif: record.exif,
+                baseFilename: record.title.isEmpty ? "PureAspectFrame" : record.title
+            )
+            if !written.isEmpty {
+                ExportDirectoryService.shared.revealInFinder(urls: written)
+            }
+        }
+        #else
         if let img = loadUIImage(for: record) ?? ArtworkExportHelper.exportImage(for: record) {
             shareItems = [img]
             showingShareSheet = true
         }
+        #endif
     }
 
     private func deleteArtwork(_ record: ArtworkRecord) {
@@ -941,5 +1018,52 @@ public struct ArtworkDetailPreviewView: View {
             return record.title
         }
         return ""
+    }
+}
+
+private struct ArtworkDetailMacInteractionsModifier: ViewModifier {
+    let canPrevious: Bool
+    let canNext: Bool
+    let hasModalPresented: Bool
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onExport: () -> Void
+
+    #if os(macOS)
+    @FocusState private var isFocused: Bool
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($isFocused)
+            .onAppear {
+                isFocused = true
+            }
+            .onChange(of: hasModalPresented) { _, presented in
+                if !presented {
+                    isFocused = true
+                }
+            }
+            .onKeyPress(.leftArrow) {
+                guard !hasModalPresented, canPrevious else { return .ignored }
+                onPrevious()
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                guard !hasModalPresented, canNext else { return .ignored }
+                onNext()
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard !hasModalPresented else { return .ignored }
+                onExport()
+                return .handled
+            }
+        #else
+        content
+        #endif
     }
 }

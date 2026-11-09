@@ -33,15 +33,21 @@ public struct HSBColorPickerView: View {
     }
     
     public var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "自訂顏色") {
+                dismiss()
+            }
+
+            Divider()
+
+            VStack(spacing: 16) {
                 // MARK: - 1. 上方色彩預覽區塊（含右下角 Hex 輸入欄位）
                 ZStack(alignment: .bottomTrailing) {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(Color(hue: hue, saturation: saturation, brightness: brightness))
-                        .frame(height: 110)
+                        .frame(height: 96)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
                         )
                         .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 3)
@@ -86,7 +92,7 @@ public struct HSBColorPickerView: View {
                                             .padding(.vertical, 6)
                                             .background(Color.accentColor.opacity(0.12), in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.chromePressable)
                                     .accessibilityLabel("完成 Hex 輸入")
                                     .accessibilityIdentifier("keyboard_hex_checkmark_done")
                                 }
@@ -100,10 +106,10 @@ public struct HSBColorPickerView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(Color.white.opacity(0.35), lineWidth: 1)
                     )
-                    .padding(12)
+                    .padding(10)
                 }
                 
-                // MARK: - 2. HSB / RGB 分頁切換器 (Liquid Glass 自訂無縫切換列)
+                // MARK: - 2. HSB / RGB 分頁切換器 (自訂無縫切換列＋Hover 效果)
                 HStack(spacing: 0) {
                     ForEach(ColorPickerMode.allCases) { mode in
                         Button {
@@ -134,7 +140,7 @@ public struct HSBColorPickerView: View {
                                     }
                                 }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.chromePressable)
                         .accessibilityLabel("\(mode.rawValue) 模式")
                     }
                 }
@@ -142,34 +148,30 @@ public struct HSBColorPickerView: View {
                 .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 
                 // MARK: - 3. 滑桿控制區
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     if colorMode == .hsb {
                         hsbSlidersView
                     } else {
                         rgbSlidersView
                     }
                 }
-                .padding(18)
-                .liquidGlass(cornerRadius: 20)
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                )
                 
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .navigationTitle("")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        dismiss()
-                    }
-                    .font(.body.weight(.semibold))
-                }
-            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
         }
-        .presentationDetents([.fraction(0.58), .large])
+        .presentationDetents([.fraction(0.62), .large])
         .presentationDragIndicator(.visible)
         .onAppear {
             syncRGBFromHSB()

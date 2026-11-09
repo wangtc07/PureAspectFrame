@@ -35,7 +35,7 @@ public struct EditorFilmstripView: View {
                                     )
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.chromePressable)
                     }
                 }
                 .padding(.horizontal, 16)

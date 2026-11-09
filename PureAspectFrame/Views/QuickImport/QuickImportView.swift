@@ -36,6 +36,9 @@ public struct QuickImportView: View {
     @State private var showingFullEditor: Bool = false
     @State private var showingShareSheet: Bool = false
     @State private var exportItems: [Any] = []
+    #if os(macOS)
+    @State private var isHoveringStage: Bool = false
+    #endif
     
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -162,11 +165,21 @@ public struct QuickImportView: View {
                         .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
                 }
                 .buttonStyle(.chromePressable)
+                .help("直接導出 (Return)")
                 .accessibilityLabel("直接導出")
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
+        .modifier(QuickImportMacInteractionsModifier(
+            isBatchMode: isBatchMode,
+            canPrevious: currentBatchIndex > 0,
+            canNext: currentBatchIndex + 1 < batchEntries.count,
+            showingFullEditor: showingFullEditor,
+            onPrevious: { switchToBatchPhoto(index: currentBatchIndex - 1) },
+            onNext: { switchToBatchPhoto(index: currentBatchIndex + 1) },
+            onExport: { performQuickExport() }
+        ))
             #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
                 fullEditorDestination
@@ -245,7 +258,47 @@ public struct QuickImportView: View {
                     .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomScale)
                     .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomOffset)
                 }
+
+                #if os(macOS)
+                if isBatchMode {
+                    HStack {
+                        if currentBatchIndex > 0 {
+                            Button {
+                                switchToBatchPhoto(index: currentBatchIndex - 1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+                            }
+                            .buttonStyle(.chromePressable)
+                            .help("上一張相片 (←)")
+                            .accessibilityLabel("上一張")
+                        }
+
+                        Spacer()
+
+                        if currentBatchIndex + 1 < batchEntries.count {
+                            Button {
+                                switchToBatchPhoto(index: currentBatchIndex + 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+                            }
+                            .buttonStyle(.chromePressable)
+                            .help("下一張相片 (→)")
+                            .accessibilityLabel("下一張")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .opacity(isHoveringStage ? 1.0 : 0.72)
+                    .animation(.easeOut(duration: 0.16), value: isHoveringStage)
+                }
+                #endif
             }
+            #if os(macOS)
+            .onHover { isHoveringStage = $0 }
+            #endif
         }
     }
     
@@ -290,21 +343,78 @@ public struct QuickImportView: View {
     
     // MARK: - 下方膠卷滾動列 (Filmstrip Bar)
     private var bottomFilmstripBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                if isBatchMode {
-                    // 多張相片時：顯示相片切換列
-                    ForEach(Array(batchEntries.enumerated()), id: \.offset) { index, entry in
-                        batchPhotoCard(index: index, entry: entry)
+        VStack(spacing: 10) {
+            if isBatchMode {
+                // 多張批次模式：上方提供模板快速切換膠囊列，方便直接切換不同模板預覽與批次導出
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(availablePresets) { preset in
+                            batchTemplatePill(preset)
+                        }
                     }
-                } else {
-                    // 單張相片時：顯示模板預設項目切換列
-                    ForEach(availablePresets) { preset in
-                        presetThumbnailCard(preset)
+                    .padding(.horizontal, 16)
+                }
+
+                // 下方顯示相片批次切換列（支援鍵盤左右與自動置中滾動）
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(batchEntries.enumerated()), id: \.offset) { index, entry in
+                                batchPhotoCard(index: index, entry: entry)
+                                    .id(index)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .onChange(of: currentBatchIndex) { _, newIndex in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(newIndex, anchor: .center)
+                        }
                     }
                 }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(availablePresets) { preset in
+                            presetThumbnailCard(preset)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
-            .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    private func batchTemplatePill(_ preset: QuickImportPresetItem) -> some View {
+        let isSelected = selectedPresetItem.id == preset.id
+        Button {
+            selectPreset(preset)
+        } label: {
+            HStack(spacing: 5) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(preset.name)
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.08))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(isSelected ? Color.clear : Color.primary.opacity(0.12), lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.chromePressable)
+        .contextMenu {
+            presetContextMenu(for: preset)
         }
     }
     
@@ -364,7 +474,7 @@ public struct QuickImportView: View {
             }
             .padding(.vertical, 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.chromePressable)
     }
     
     // MARK: - 預設縮圖卡片（包含長按 ContextMenu 查看匯出設定）
@@ -416,7 +526,7 @@ public struct QuickImportView: View {
             }
             .padding(.vertical, 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.chromePressable)
         .contextMenu {
             presetContextMenu(for: preset)
         }
@@ -652,6 +762,54 @@ public struct QuickImportView: View {
         let urls = allRenderedSlices.compactMap { try? ExportShareService.writeShareJPEG(image: $0, exif: nil) }
         exportItems = urls
         showingShareSheet = true
+        #endif
+    }
+}
+
+private struct QuickImportMacInteractionsModifier: ViewModifier {
+    let isBatchMode: Bool
+    let canPrevious: Bool
+    let canNext: Bool
+    let showingFullEditor: Bool
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onExport: () -> Void
+
+    #if os(macOS)
+    @FocusState private var isFocused: Bool
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($isFocused)
+            .onAppear {
+                isFocused = true
+            }
+            .onChange(of: showingFullEditor) { _, presented in
+                if !presented {
+                    isFocused = true
+                }
+            }
+            .onKeyPress(.leftArrow) {
+                guard !showingFullEditor, isBatchMode, canPrevious else { return .ignored }
+                onPrevious()
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                guard !showingFullEditor, isBatchMode, canNext else { return .ignored }
+                onNext()
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard !showingFullEditor else { return .ignored }
+                onExport()
+                return .handled
+            }
+        #else
+        content
         #endif
     }
 }

@@ -25,7 +25,13 @@ public struct SettingsView: View {
     public init() {}
     
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "設定") {
+                dismiss()
+            }
+
+            Divider()
+
             List {
                 // 1. 預設儲存方式（明確 2 種單選選項，Section Header 標註說明，徹底避免產生第 3 個無效選項列）
                 Section {
@@ -137,30 +143,22 @@ public struct SettingsView: View {
                         }
                         
                         HStack(spacing: 10) {
-                            Button("選擇資料夾…") {
+                            CapsuleActionButton("選擇資料夾…", systemImage: "folder.badge.plus", style: .prominent, height: 32) {
                                 if let selected = ExportDirectoryService.shared.chooseExportDirectory() {
                                     ExportDirectoryService.shared.setExportDirectory(selected)
                                     exportDirectoryPath = selected.path
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
                             
                             if exportDirectoryPath != nil {
-                                Button("在 Finder 中顯示") {
+                                CapsuleActionButton("在 Finder 中顯示", systemImage: "magnifyingglass", style: .secondary, height: 32) {
                                     ExportDirectoryService.shared.openCurrentFolderInFinder()
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                                 
-                                Button(role: .destructive) {
+                                CapsuleActionButton("清除預設", systemImage: "trash", style: .destructive, height: 32) {
                                     ExportDirectoryService.shared.clearExportDirectory()
                                     exportDirectoryPath = nil
-                                } label: {
-                                    Text("清除預設")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                             }
                         }
                         .padding(.top, 4)
@@ -181,19 +179,18 @@ public struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(manualLenses) { lens in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(lens.name)
                                         .font(.body.weight(.medium))
-                                    Spacer()
-                                    Text("\(Int(lens.focalLength))mm f/\(String(format: "%.1f", lens.maxAperture))")
-                                        .font(.subheadline.monospaced())
-                                        .foregroundStyle(.secondary)
-                                }
-                                if !lens.brand.isEmpty {
-                                    Text(lens.brand)
+                                    Text("\(lens.brand.isEmpty ? "手動老鏡" : lens.brand) · \(Int(lens.focalLength))mm f/\(String(format: "%.1f", lens.maxAperture))")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除鏡頭") {
+                                    modelContext.delete(lens)
+                                    try? modelContext.save()
                                 }
                             }
                         }
@@ -220,7 +217,9 @@ public struct SettingsView: View {
                                 .font(.body)
                                 .foregroundStyle(Color.accentColor)
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.chromePressable)
                 } header: {
                     Text("手動老鏡設備庫")
                 } footer: {
@@ -258,8 +257,9 @@ public struct SettingsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.chromePressable)
                     }
                 } header: {
                     Text("進階")
@@ -270,62 +270,49 @@ public struct SettingsView: View {
             #else
             .listStyle(.inset)
             #endif
-            .navigationTitle("設定")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+        }
+        .sheet(isPresented: $showingAddLens) {
+            VStack(spacing: 0) {
+                ChromeSheetHeader(title: "新增手動老鏡") {
+                    showingAddLens = false
+                } trailing: {
+                    CapsuleActionButton("儲存", style: .prominent, height: 32, isDisabled: lensName.trimmingCharacters(in: .whitespaces).isEmpty) {
+                        let f = Double(lensFocal) ?? 50
+                        let a = Double(lensAperture) ?? 1.4
+                        let lens = ManualLens(name: lensName, focalLength: f, maxAperture: a, brand: lensBrand)
+                        modelContext.insert(lens)
+                        try? modelContext.save()
+                        lensName = ""
+                        lensBrand = ""
+                        showingAddLens = false
+                    }
+                }
+
+                Divider()
+
+                Form {
+                    Section("老鏡資訊") {
+                        TextField("鏡頭名稱 (如 Summicron 35/2)", text: $lensName)
+                        TextField("焦距 (mm)", text: $lensFocal)
+                            #if os(iOS)
+                            .keyboardType(.numberPad)
+                            #endif
+                        TextField("最大光圈 (如 2.0)", text: $lensAperture)
+                            #if os(iOS)
+                            .keyboardType(.decimalPad)
+                            #endif
+                        TextField("品牌 / 卡口 (選填)", text: $lensBrand)
+                    }
+                }
+                .formStyle(.grouped)
+            }
+            .presentationDetents([.medium])
+            #if os(macOS)
+            .frame(minWidth: 400, minHeight: 300)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    ConfirmToolbarButton {
-                        dismiss()
-                    }
-                }
-            }
-            .sheet(isPresented: $showingAddLens) {
-                NavigationStack {
-                    Form {
-                        Section("老鏡資訊") {
-                            TextField("鏡頭名稱 (如 Summicron 35/2)", text: $lensName)
-                            TextField("焦距 (mm)", text: $lensFocal)
-                                #if os(iOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                            TextField("最大光圈 (如 2.0)", text: $lensAperture)
-                                #if os(iOS)
-                                .keyboardType(.decimalPad)
-                                #endif
-                            TextField("品牌 / 卡口 (選填)", text: $lensBrand)
-                        }
-                    }
-                    .navigationTitle("新增手動老鏡")
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            CloseToolbarButton { showingAddLens = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            ConfirmToolbarButton {
-                                let f = Double(lensFocal) ?? 50
-                                let a = Double(lensAperture) ?? 1.4
-                                let lens = ManualLens(name: lensName, focalLength: f, maxAperture: a, brand: lensBrand)
-                                modelContext.insert(lens)
-                                lensName = ""
-                                showingAddLens = false
-                            }
-                            .disabled(lensName.isEmpty)
-                        }
-                    }
-                }
-                .presentationDetents([.medium])
-                #if os(macOS)
-                .frame(minWidth: 380, minHeight: 260)
-                #endif
-            }
         }
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 520)
+        .frame(minWidth: 480, minHeight: 540)
         #endif
     }
 }

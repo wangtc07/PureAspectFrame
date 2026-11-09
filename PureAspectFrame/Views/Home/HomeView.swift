@@ -23,7 +23,8 @@ public struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     
     // 相片選取狀態
-    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var quickImportBatchEntries: [PhotoEntry] = []
     @State private var loadedCGImage: CGImage? = DemoImageProvider.makeDemoImage()
     @State private var loadedExif: ExifMetadata = DemoImageProvider.demoExif
     
@@ -39,7 +40,7 @@ public struct HomeView: View {
         var id: Int { hashValue }
     }
     @State private var activeSheet: HomeSheet?
-    @State private var showingFullEditor: Bool = false
+    @State private var customEditSession: EditSession? = nil
     @State private var isQuickImportMode: Bool = false
     
     // 放大預覽狀態
@@ -111,24 +112,21 @@ public struct HomeView: View {
             case .settings:
                 SettingsView()
             case .quickImport:
-                QuickImportView(
-                    sourceImage: Binding(
-                        get: { loadedCGImage ?? DemoImageProvider.makeDemoImage() },
-                        set: { loadedCGImage = $0 }
-                    ),
-                    exifMetadata: loadedExif
-                )
+                if !quickImportBatchEntries.isEmpty {
+                    QuickImportView(entries: quickImportBatchEntries)
+                } else {
+                    QuickImportView(
+                        sourceImage: Binding(
+                            get: { loadedCGImage ?? DemoImageProvider.makeDemoImage() },
+                            set: { loadedCGImage = $0 }
+                        ),
+                        exifMetadata: loadedExif
+                    )
+                }
             }
         }
-        .fullScreenCover(isPresented: $showingFullEditor) {
-            EditorView(
-                sourceImage: Binding(
-                    get: { loadedCGImage ?? DemoImageProvider.makeDemoImage() },
-                    set: { loadedCGImage = $0 }
-                ),
-                initialExif: loadedExif,
-                assetLocalIdentifier: loadedAssetLocalIdentifier
-            )
+        .fullScreenCover(item: $customEditSession) { session in
+            EditorView(session: session)
         }
         .overlay {
             if let record = previewingArtwork {
@@ -142,7 +140,6 @@ public struct HomeView: View {
                         deleteSingleArtwork(targetRecord)
                     }
                 )
-                .ignoresSafeArea()
                 .zIndex(200)
             }
         }
@@ -161,81 +158,38 @@ public struct HomeView: View {
         } message: {
             Text("刪除後將無法復原。")
         }
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let item = newItem else { return }
+        .onChange(of: selectedPhotoItems) { _, newItems in
+            guard !newItems.isEmpty else { return }
+            let targetQuickImport = isQuickImportMode
             isImportingPhoto = true
-            importStatusText = "正在載入相片..."
-            
+            importStatusText = newItems.count > 1 ? "正在載入 \(newItems.count) 張相片..." : "正在載入相片..."
+
             Task {
-                var loadedData: Data? = nil
-                var loadedOrientationCG: CGImage? = nil
-                
-                // 1. 優先透過 PhotoKit 請求當前編輯版本 (.current) 之 UIImage，完美保留相簿內旋轉與編輯後之方向
-                if let localId = item.itemIdentifier {
-                    let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
-                    if let asset = fetchResult.firstObject {
-                        let options = PHImageRequestOptions()
-                        options.version = .current
-                        options.isNetworkAccessAllowed = true
-                        options.deliveryMode = .highQualityFormat
-                        options.isSynchronous = false
-                        
-                        // 取得已套用旋轉/編輯之 UIImage
-                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                            PHImageManager.default().requestImage(
-                                for: asset,
-                                targetSize: PHImageManagerMaximumSize,
-                                contentMode: .default,
-                                options: options
-                            ) { uiImg, _ in
-                                if let uiImg {
-                                    loadedOrientationCG = uiImg.normalizedCGImage()
-                                }
-                                continuation.resume()
-                            }
-                        }
-                        
-                        // 同步取得當前檔案之 Data 用於 EXIF 欄位解析
-                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
-                                loadedData = data
-                                continuation.resume()
-                            }
-                        }
+                var entries: [PhotoEntry] = []
+                for (index, item) in newItems.enumerated() {
+                    if newItems.count > 1 {
+                        importStatusText = "正在載入第 \(index + 1)/\(newItems.count) 張相片..."
+                    }
+                    if let entry = await loadPickedPhotoEntry(from: item) {
+                        entries.append(entry)
                     }
                 }
-                
-                // 2. 若未取得，透過 Transferable 請求 .image 格式（由系統自動烘焙相片旋轉與裁切）
-                if loadedOrientationCG == nil {
-                    if let picked = try? await item.loadTransferable(type: PickedPhotoAsset.self) {
-                        loadedData = picked.data
-                        if let uiImg = UIImage(data: picked.data) {
-                            loadedOrientationCG = uiImg.normalizedCGImage()
-                        }
-                    }
-                }
-                
-                // 3. 最後備用：直接讀取 Data
-                if loadedData == nil {
-                    loadedData = try? await item.loadTransferable(type: Data.self)
-                }
-                if loadedOrientationCG == nil, let data = loadedData, let uiImg = UIImage(data: data) {
-                    loadedOrientationCG = uiImg.normalizedCGImage()
-                }
-                
-                if let finalCG = loadedOrientationCG {
-                    let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
-                    loadedExif = exif
-                    loadedCGImage = finalCG
-                    loadedAssetLocalIdentifier = item.itemIdentifier
-                    if isQuickImportMode {
+
+                if let first = entries.first {
+                    loadedCGImage = first.cgImage
+                    loadedExif = first.exif ?? ExifMetadata()
+                    loadedAssetLocalIdentifier = first.assetLocalIdentifier
+
+                    if targetQuickImport {
+                        quickImportBatchEntries = entries
                         activeSheet = .quickImport
                     } else {
-                        showingFullEditor = true
+                        customEditSession = EditSession(entries: entries)
                     }
                 }
+
                 isImportingPhoto = false
-                selectedPhotoItem = nil
+                selectedPhotoItems = []
             }
         }
         .onOpenURL { url in
@@ -595,24 +549,24 @@ public struct HomeView: View {
             Spacer()
             
             VStack(spacing: 12) {
-                // 上方：快速導入圓形圖示按鈕
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                // 上方：快速導入圓形圖示按鈕（支援多選相片）
+                PhotosPicker(selection: $selectedPhotoItems, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: Self.quickImportIconName)
                         .font(.system(size: 19, weight: .semibold))
                         .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .simultaneousGesture(TapGesture().onEnded { isQuickImportMode = true })
                 .accessibilityLabel("快速導入")
                 .accessibilityIdentifier("home_quick_import_button")
                 
-                // 下方：自訂編輯圓形圖示按鈕
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                // 下方：自訂編輯圓形圖示按鈕（支援單張或多張相片）
+                PhotosPicker(selection: $selectedPhotoItems, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: Self.customEditIconName)
                         .font(.system(size: 21, weight: .bold))
                         .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.chromePressable)
                 .simultaneousGesture(TapGesture().onEnded { isQuickImportMode = false })
                 .accessibilityLabel("自訂編輯")
                 .accessibilityIdentifier("home_custom_edit_button")
@@ -662,6 +616,71 @@ public struct HomeView: View {
         isSelectMode = false
     }
     
+    private func loadPickedPhotoEntry(from item: PhotosPickerItem) async -> PhotoEntry? {
+        var loadedData: Data? = nil
+        var loadedOrientationCG: CGImage? = nil
+
+        // 1. 優先透過 PhotoKit 請求當前編輯版本 (.current) 之 UIImage，完美保留相簿內旋轉與編輯後之方向
+        if let localId = item.itemIdentifier {
+            let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+            if let asset = fetchResult.firstObject {
+                let options = PHImageRequestOptions()
+                options.version = .current
+                options.isNetworkAccessAllowed = true
+                options.deliveryMode = .highQualityFormat
+                options.isSynchronous = false
+
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    PHImageManager.default().requestImage(
+                        for: asset,
+                        targetSize: PHImageManagerMaximumSize,
+                        contentMode: .default,
+                        options: options
+                    ) { uiImg, _ in
+                        if let uiImg {
+                            loadedOrientationCG = uiImg.normalizedCGImage()
+                        }
+                        continuation.resume()
+                    }
+                }
+
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                        loadedData = data
+                        continuation.resume()
+                    }
+                }
+            }
+        }
+
+        // 2. 若未取得，透過 Transferable 請求 .image 格式
+        if loadedOrientationCG == nil {
+            if let picked = try? await item.loadTransferable(type: PickedPhotoAsset.self) {
+                loadedData = picked.data
+                if let uiImg = UIImage(data: picked.data) {
+                    loadedOrientationCG = uiImg.normalizedCGImage()
+                }
+            }
+        }
+
+        // 3. 最後備用：直接讀取 Data
+        if loadedData == nil {
+            loadedData = try? await item.loadTransferable(type: Data.self)
+        }
+        if loadedOrientationCG == nil, let data = loadedData, let uiImg = UIImage(data: data) {
+            loadedOrientationCG = uiImg.normalizedCGImage()
+        }
+
+        guard let finalCG = loadedOrientationCG else { return nil }
+        let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
+        return PhotoEntry(
+            pixelSize: CGSize(width: finalCG.width, height: finalCG.height),
+            exif: exif,
+            assetLocalIdentifier: item.itemIdentifier,
+            cgImage: finalCG
+        )
+    }
+
     // MARK: - 相簿分享導入處理 (Share Extension Handoff)
     private func checkPendingShareHandoff() {
         guard ShareHandoffStore.shared.hasPendingPayload else { return }
@@ -676,6 +695,7 @@ public struct HomeView: View {
     private func loadPendingSharePhoto() {
         guard let payload = ShareHandoffStore.shared.consumePendingPayload() else {
             if loadedCGImage != nil {
+                quickImportBatchEntries = []
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                     activeSheet = .quickImport
                 }
@@ -688,6 +708,7 @@ public struct HomeView: View {
             self.loadedCGImage = cgImg
             self.loadedExif = payload.exif ?? ExifParserService.parse(imageData: payload.imageData)
             self.loadedAssetLocalIdentifier = nil
+            self.quickImportBatchEntries = []
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                 self.activeSheet = .quickImport
             }
@@ -748,12 +769,19 @@ public struct HomeView: View {
     }
     
     private func loadDemoPhoto(quickImport: Bool = false) {
+        let demoCG = DemoImageProvider.makeDemoImage()
         loadedExif = DemoImageProvider.demoExif
-        loadedCGImage = DemoImageProvider.makeDemoImage()
+        loadedCGImage = demoCG
         if quickImport {
+            quickImportBatchEntries = []
             activeSheet = .quickImport
         } else {
-            showingFullEditor = true
+            let entry = PhotoEntry(
+                pixelSize: CGSize(width: demoCG.width, height: demoCG.height),
+                exif: DemoImageProvider.demoExif,
+                cgImage: demoCG
+            )
+            customEditSession = EditSession(entries: [entry])
         }
     }
 }

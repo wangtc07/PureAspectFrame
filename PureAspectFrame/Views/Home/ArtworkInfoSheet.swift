@@ -11,7 +11,13 @@ public struct ArtworkInfoSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "作品資訊") {
+                dismiss()
+            }
+
+            Divider()
+
             List {
                 // 1. 照片拍攝基本資訊
                 Section("拍攝基本資訊") {
@@ -126,17 +132,6 @@ public struct ArtworkInfoSheet: View {
             #else
             .listStyle(.inset)
             #endif
-            .navigationTitle("作品資訊")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        dismiss()
-                    }
-                }
-            }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)

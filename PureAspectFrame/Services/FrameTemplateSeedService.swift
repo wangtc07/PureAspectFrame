@@ -7,17 +7,16 @@ public final class FrameTemplateSeedService: Sendable {
     private static let seedKey = "has_seeded_builtin_templates_v1"
     
     @MainActor
-    public static func seedBuiltInTemplatesIfNeeded(in context: ModelContext) {
+    public static func seedBuiltInTemplatesIfNeeded(in context: ModelContext, userDefaults: UserDefaults = .standard) {
         // 遵守使用者意願：僅在首次啟動時播種一次，若使用者日後刪除模板，絕不死而復生
-        let defaults = UserDefaults.standard
-        if defaults.bool(forKey: seedKey) {
+        if userDefaults.bool(forKey: seedKey) {
             return
         }
         
         let descriptor = FetchDescriptor<FrameTemplate>()
         if let existing = try? context.fetch(descriptor), !existing.isEmpty {
             // 資料庫中已有任何模板，標記已播種過並退出
-            defaults.set(true, forKey: seedKey)
+            userDefaults.set(true, forKey: seedKey)
             return
         }
         
@@ -37,6 +36,6 @@ public final class FrameTemplateSeedService: Sendable {
         )
         context.insert(builtIn)
         try? context.save()
-        defaults.set(true, forKey: seedKey)
+        userDefaults.set(true, forKey: seedKey)
     }
 }

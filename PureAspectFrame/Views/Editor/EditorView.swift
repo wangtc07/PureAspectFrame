@@ -730,7 +730,14 @@ public struct EditorView: View {
 
     // MARK: - 模板管理
     private var templateManagementSheet: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ChromeSheetHeader(title: "模板管理") {
+                editingTemplateID = nil
+                showingTemplateSheet = false
+            }
+
+            Divider()
+
             List {
                 Section("儲存目前設定為新模板") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -739,7 +746,7 @@ public struct EditorView: View {
 
                         HStack {
                             Spacer()
-                            Button("另存為新模板") {
+                            CapsuleActionButton("另存為新模板", systemImage: "plus", style: .prominent) {
                                 let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let finalName = trimmed.isEmpty
                                     ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
@@ -758,7 +765,6 @@ public struct EditorView: View {
                                 try? modelContext.save()
                                 newTemplateName = ""
                             }
-                            .buttonStyle(.borderedProminent)
                         }
                     }
                     .padding(.vertical, 4)
@@ -767,24 +773,31 @@ public struct EditorView: View {
                 if !savedTemplates.isEmpty {
                     Section("已儲存的模板 (\(savedTemplates.count))") {
                         ForEach(savedTemplates) { template in
-                            HStack(spacing: 8) {
+                            HStack(spacing: 10) {
                                 if editingTemplateID == template.id {
                                     TextField("模板名稱", text: $editingTemplateName)
                                         .textFieldStyle(.roundedBorder)
                                         .onSubmit {
                                             commitTemplateRename(template)
                                         }
-                                    Button("儲存") {
+                                    RowIconActionButton(systemName: "checkmark", tint: .accentColor, helpText: "儲存名稱") {
                                         commitTemplateRename(template)
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                    Button("取消") {
+                                    RowIconActionButton(systemName: "xmark", helpText: "取消") {
                                         editingTemplateID = nil
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
                                 } else {
+                                    if let data = template.previewImageData,
+                                       let platformImg = PlatformImage(data: data),
+                                       let cgImg = platformImg.platformCGImage {
+                                        Image(decorative: cgImg, scale: 1.0)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 44, height: 44)
+                                            .background(Color.primary.opacity(0.05))
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(template.name)
                                             .font(.body.weight(.medium))
@@ -792,41 +805,29 @@ public struct EditorView: View {
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
+
                                     Spacer()
-                                    Button {
+
+                                    RowIconActionButton(systemName: "pencil", helpText: "修改模板名稱") {
                                         editingTemplateID = template.id
                                         editingTemplateName = template.name
-                                    } label: {
-                                        Image(systemName: "pencil")
-                                            .font(.footnote)
                                     }
-                                    .buttonStyle(.borderless)
-                                    .help("修改模板名稱")
-                                    .accessibilityLabel("修改模板名稱")
 
-                                    Button("套用") {
+                                    CapsuleActionButton("套用", style: .prominent, height: 32) {
                                         session.edit { snapshot in
                                             snapshot.apply(template: template.document)
                                         }
                                         session.commit()
                                         showingTemplateSheet = false
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
 
-                                    Button(role: .destructive) {
+                                    RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除模板") {
                                         modelContext.delete(template)
                                         try? modelContext.save()
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.footnote)
-                                            .foregroundStyle(.red)
                                     }
-                                    .buttonStyle(.borderless)
-                                    .help("刪除模板")
-                                    .accessibilityLabel("刪除模板")
                                 }
                             }
+                            .padding(.vertical, 4)
                         }
                         .onDelete { indexSet in
                             for index in indexSet {
@@ -837,22 +838,15 @@ public struct EditorView: View {
                     }
                 }
             }
-            .navigationTitle("模板管理")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            .listStyle(.insetGrouped)
+            #else
+            .listStyle(.inset)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("關閉") {
-                        editingTemplateID = nil
-                        showingTemplateSheet = false
-                    }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 420)
+        .frame(minWidth: 460, minHeight: 460)
         #endif
     }
 

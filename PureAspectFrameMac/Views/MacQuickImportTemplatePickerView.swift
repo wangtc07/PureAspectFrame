@@ -10,6 +10,7 @@ public struct MacQuickImportTemplatePickerView: View {
     var onSelectTemplate: (QuickImportPresetItem) -> Void
     
     @State private var selectedIndex: Int = 0
+    @State private var hoveredIndex: Int? = nil
     @State private var fallbackPreviews: [String: NSImage] = [:]
     
     public init(onSelectTemplate: @escaping (QuickImportPresetItem) -> Void) {
@@ -29,57 +30,27 @@ public struct MacQuickImportTemplatePickerView: View {
     
     public var body: some View {
         VStack(spacing: 0) {
-            // MARK: - 頂部標題列與上下切換按鈕
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("選擇畫布模板")
-                        .font(.headline)
-                    Text("選擇欲套用的模板，接著選取相片進行快速導出與預覽")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                // 上下切換按鈕
-                HStack(spacing: 4) {
-                    Button {
+            // MARK: - 統一頂部導覽列（左上 X 關閉 + 標題 + 右側上下快速切換按鈕）
+            ChromeSheetHeader(
+                title: "選擇畫布模板",
+                subtitle: "選擇欲套用的模板，接著選取相片（可多選）進行快速導出與預覽"
+            ) {
+                dismiss()
+            } trailing: {
+                HStack(spacing: 6) {
+                    RowIconActionButton(systemName: "chevron.up", size: 30, helpText: "上一個模板 (↑)") {
                         moveSelection(delta: -1)
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                     .disabled(selectedIndex <= 0)
-                    .help("上一個模板 (↑)")
-                    
-                    Button {
+                    .opacity(selectedIndex <= 0 ? 0.4 : 1.0)
+
+                    RowIconActionButton(systemName: "chevron.down", size: 30, helpText: "下一個模板 (↓)") {
                         moveSelection(delta: 1)
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                     .disabled(selectedIndex >= availablePresets.count - 1)
-                    .help("下一個模板 (↓)")
+                    .opacity(selectedIndex >= availablePresets.count - 1 ? 0.4 : 1.0)
                 }
-                .padding(2)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                
-                Divider()
-                    .frame(height: 20)
-                
-                Button("取消") {
-                    dismiss()
-                }
-                .buttonStyle(.plain)
             }
-            .padding(16)
             
             Divider()
             
@@ -92,6 +63,9 @@ public struct MacQuickImportTemplatePickerView: View {
                     }
                 )) {
                     ForEach(Array(availablePresets.enumerated()), id: \.offset) { index, preset in
+                        let isSelected = (selectedIndex == index)
+                        let isHovered = (hoveredIndex == index)
+
                         HStack(spacing: 14) {
                             // 左側：真實相片效果小縮圖
                             templateThumbnailView(for: preset)
@@ -138,7 +112,7 @@ public struct MacQuickImportTemplatePickerView: View {
                             Spacer()
                             
                             // 右側選中狀態標記
-                            if selectedIndex == index {
+                            if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(Color.accentColor)
                                     .font(.system(size: 16))
@@ -146,8 +120,16 @@ public struct MacQuickImportTemplatePickerView: View {
                         }
                         .padding(.vertical, 6)
                         .padding(.horizontal, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isHovered && !isSelected ? Color.primary.opacity(0.05) : Color.clear)
+                        )
                         .contentShape(Rectangle())
                         .tag(index)
+                        .id(index)
+                        .onHover { hovering in
+                            hoveredIndex = hovering ? index : (hoveredIndex == index ? nil : hoveredIndex)
+                        }
                         .onTapGesture {
                             selectedIndex = index
                         }
@@ -157,6 +139,11 @@ public struct MacQuickImportTemplatePickerView: View {
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
+                .onChange(of: selectedIndex) { _, newValue in
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo(newValue, anchor: .center)
+                    }
+                }
             }
             
             Divider()
@@ -171,18 +158,13 @@ public struct MacQuickImportTemplatePickerView: View {
                 
                 Spacer()
                 
-                Button("取消") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                
-                Button("選擇相片並預覽...") {
+                CapsuleActionButton("選擇相片並預覽...", systemImage: "photo.on.rectangle.angled", style: .prominent, height: 34) {
                     confirmSelection()
                 }
-                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .frame(minWidth: 520, idealWidth: 560, minHeight: 440, idealHeight: 500)
         .onKeyPress(.upArrow) {
@@ -191,6 +173,14 @@ public struct MacQuickImportTemplatePickerView: View {
         }
         .onKeyPress(.downArrow) {
             moveSelection(delta: 1)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            confirmSelection()
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            dismiss()
             return .handled
         }
     }
