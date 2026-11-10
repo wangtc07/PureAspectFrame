@@ -20,6 +20,7 @@ public struct SettingsView: View {
     @State private var didResetGestureTip = false
     #if os(macOS)
     @State private var exportDirectoryPath: String? = ExportDirectoryService.shared.currentExportDirectoryPath
+    @AppStorage(ExportDirectoryService.exportFilenameModeKey) private var exportFilenameModeRaw: String = MacExportFilenameMode.appendSuffix.rawValue
     #endif
 
     public init() {}
@@ -192,7 +193,7 @@ public struct SettingsView: View {
                 }
                 
                 #if os(macOS)
-                // 3. macOS 預設導出資料夾設定
+                // 3. macOS 預設導出資料夾與檔名覆蓋規則設定
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -227,10 +228,33 @@ public struct SettingsView: View {
                         .padding(.top, 4)
                     }
                     .padding(.vertical, 4)
+
+                    ForEach([MacExportFilenameMode.appendSuffix, .preserveOriginal], id: \.rawValue) { mode in
+                        Button {
+                            exportFilenameModeRaw = mode.rawValue
+                        } label: {
+                            HStack {
+                                SettingsRowLabel(
+                                    title: mode.title,
+                                    subtitle: mode.subtitle,
+                                    systemImage: mode == .preserveOriginal ? "arrow.triangle.2.circlepath.doc.on.clipboard" : "doc.badge.plus",
+                                    iconColor: mode == .preserveOriginal ? .orange : .teal
+                                )
+                                Spacer()
+                                if exportFilenameModeRaw == mode.rawValue {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 } header: {
                     Text("導出設定")
                 } footer: {
-                    Text("設定後快速導出將直接儲存至此資料夾，無需每次重複選擇；若清除則會於每次導出時彈出 Finder 選擇。")
+                    Text("設定預設目錄後快速導出將直接儲存至此資料夾；多張橫向切割切片會自動加上 _1、_2 編號避免互相覆蓋。")
                 }
                 #endif
                 

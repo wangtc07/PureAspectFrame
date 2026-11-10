@@ -38,6 +38,12 @@ public final class ArtworkRecord {
     
     /// 拍攝 EXIF 資訊 JSON
     public var exifJSON: String?
+
+    /// 完整原始照片中繼資料封包 (Optional 以利 SwiftData 輕量遷移)
+    public var originalMetadataData: Data?
+
+    /// 原始相片檔名（含副檔名，供 macOS 覆蓋原檔或同名後綴命名使用；Optional 以利輕量遷移）
+    public var sourceFilename: String?
     
     /// 佔用硬碟空間大約位元組數 (Bytes)
     public var diskSizeBytes: Int64
@@ -62,6 +68,8 @@ public final class ArtworkRecord {
         cropJSON: String? = nil,
         batchID: UUID? = nil,
         exifJSON: String? = nil,
+        originalMetadataData: Data? = nil,
+        sourceFilename: String? = nil,
         diskSizeBytes: Int64 = 0,
         isFavorite: Bool = false,
         createdAt: Date = Date()
@@ -80,6 +88,8 @@ public final class ArtworkRecord {
         self.cropJSON = cropJSON
         self.batchID = batchID
         self.exifJSON = exifJSON
+        self.originalMetadataData = originalMetadataData
+        self.sourceFilename = sourceFilename
         self.diskSizeBytes = diskSizeBytes
         self.isFavorite = isFavorite
         self.createdAt = createdAt
@@ -100,6 +110,10 @@ public final class ArtworkRecord {
             return meta
         }
         return ExifMetadata()
+    }
+
+    public var originalMetadata: OriginalImageMetadata? {
+        OriginalImageMetadata.decode(from: originalMetadataData)
     }
 
     public var document: FrameDocument {

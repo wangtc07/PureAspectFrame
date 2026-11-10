@@ -703,40 +703,11 @@ public struct EditorView: View {
         Task {
             do {
                 #if os(macOS)
-                // macOS：直接依預設目錄儲存或彈出 Finder 選擇，徹底跳過 ShareActivityView 彈窗
-                let urls = try await session.export(.sns, recordingIn: modelContext)
-                var writtenURLs: [URL] = []
-                var targetFolderURL: URL? = ExportDirectoryService.shared.customExportDirectoryURL
-                var isSecurityScoped = false
-
-                if let folder = targetFolderURL {
-                    isSecurityScoped = folder.startAccessingSecurityScopedResource()
-                } else {
-                    targetFolderURL = ExportDirectoryService.shared.chooseExportDirectory(prompt: "導出至此資料夾")
-                }
-
-                defer {
-                    if isSecurityScoped, let folder = targetFolderURL {
-                        folder.stopAccessingSecurityScopedResource()
-                    }
-                }
-
-                if let folderURL = targetFolderURL {
-                    let timestamp = Int(Date().timeIntervalSince1970)
-                    for (idx, srcURL) in urls.enumerated() {
-                        let ext = srcURL.pathExtension.isEmpty ? "jpg" : srcURL.pathExtension
-                        let destName = urls.count > 1
-                            ? "PureAspectFrame_\(timestamp)_\(idx + 1).\(ext)"
-                            : "PureAspectFrame_\(timestamp).\(ext)"
-                        let destURL = folderURL.appendingPathComponent(destName)
-                        try? FileManager.default.removeItem(at: destURL)
-                        if (try? FileManager.default.copyItem(at: srcURL, to: destURL)) != nil {
-                            writtenURLs.append(destURL)
-                        }
-                    }
-                    if !writtenURLs.isEmpty {
-                        ExportDirectoryService.shared.revealInFinder(urls: writtenURLs)
-                    }
+                // macOS：依原檔名／同名後綴規則與完整中繼資料直接儲存至導出目錄
+                let items = try await session.exportDirectoryItems(.sns, recordingIn: modelContext)
+                let writtenURLs = ExportDirectoryService.shared.saveExportedItems(items)
+                if !writtenURLs.isEmpty {
+                    ExportDirectoryService.shared.revealInFinder(urls: writtenURLs)
                 }
                 #else
                 let fileURLs = try await session.export(.sns, recordingIn: modelContext)

@@ -95,4 +95,41 @@ public final class ExifParserService: Sendable {
         }
         return parse(properties: properties)
     }
+
+    /// 提取完整原始照片資訊封包（完整 ImageIO 屬性字典 + XMP）
+    public static func extractOriginalMetadata(from imageData: Data) -> OriginalImageMetadata? {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else {
+            return nil
+        }
+        return extractOriginalMetadata(from: source)
+    }
+
+    /// 同時解析顯示用 ExifMetadata 與完整原始資訊封包
+    public static func parseComplete(imageData: Data) -> (exif: ExifMetadata, originalMetadata: OriginalImageMetadata?) {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else {
+            return (ExifMetadata(), nil)
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        let exif = properties.map { parse(properties: $0) } ?? ExifMetadata()
+        let original = extractOriginalMetadata(from: source, preloadedProperties: properties)
+        return (exif, original)
+    }
+
+    private static func extractOriginalMetadata(
+        from source: CGImageSource,
+        preloadedProperties: [String: Any]? = nil
+    ) -> OriginalImageMetadata? {
+        let properties = preloadedProperties ?? (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+        let propsArchive = properties.flatMap { OriginalImageMetadata.makeStorageArchive(from: $0) }
+        let xmpData: Data?
+        if let meta = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
+            xmpData = CGImageMetadataCreateXMPData(meta, nil) as Data?
+        } else {
+            xmpData = nil
+        }
+        if propsArchive == nil && xmpData == nil {
+            return nil
+        }
+        return OriginalImageMetadata(imagePropertiesData: propsArchive, xmpData: xmpData)
+    }
 }

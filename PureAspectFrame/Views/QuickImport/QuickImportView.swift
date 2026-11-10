@@ -5,6 +5,8 @@ import SwiftData
 public struct QuickImportView: View {
     @Binding var sourceImage: CGImage
     var exifMetadata: ExifMetadata
+    var originalMetadata: OriginalImageMetadata? = nil
+    var sourceFilename: String? = nil
     
     // 多張相片批次支援
     var batchEntries: [PhotoEntry] = []
@@ -48,11 +50,15 @@ public struct QuickImportView: View {
     public init(
         sourceImage: Binding<CGImage>,
         exifMetadata: ExifMetadata,
+        originalMetadata: OriginalImageMetadata? = nil,
+        sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
         onOpenFullEditor: ((EditSession) -> Void)? = nil
     ) {
         self._sourceImage = sourceImage
         self.exifMetadata = exifMetadata
+        self.originalMetadata = originalMetadata
+        self.sourceFilename = sourceFilename
         self.batchEntries = []
         self.initialPreset = initialPreset
         self.onOpenFullEditor = onOpenFullEditor
@@ -64,11 +70,15 @@ public struct QuickImportView: View {
     public init(
         sourceImage: CGImage,
         exifMetadata: ExifMetadata,
+        originalMetadata: OriginalImageMetadata? = nil,
+        sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
         onOpenFullEditor: ((EditSession) -> Void)? = nil
     ) {
         self._sourceImage = .constant(sourceImage)
         self.exifMetadata = exifMetadata
+        self.originalMetadata = originalMetadata
+        self.sourceFilename = sourceFilename
         self.batchEntries = []
         self.initialPreset = initialPreset
         self.onOpenFullEditor = onOpenFullEditor
@@ -87,6 +97,8 @@ public struct QuickImportView: View {
         let exif = first?.exif ?? ExifMetadata()
         self._sourceImage = .constant(cg)
         self.exifMetadata = exif
+        self.originalMetadata = first?.originalMetadata
+        self.sourceFilename = first?.sourceFilename
         self.batchEntries = entries
         self.initialPreset = initialPreset
         self.onOpenFullEditor = onOpenFullEditor
@@ -151,6 +163,20 @@ public struct QuickImportView: View {
             return batchEntries[currentBatchIndex].assetLocalIdentifier
         }
         return nil
+    }
+
+    private var activeOriginalMetadata: OriginalImageMetadata? {
+        if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count {
+            return batchEntries[currentBatchIndex].originalMetadata
+        }
+        return originalMetadata
+    }
+
+    private var activeSourceFilename: String? {
+        if !batchEntries.isEmpty, currentBatchIndex < batchEntries.count {
+            return batchEntries[currentBatchIndex].sourceFilename
+        }
+        return sourceFilename
     }
     
     /// 當前是否處於放大狀態
@@ -309,16 +335,20 @@ public struct QuickImportView: View {
         entries: [PhotoEntry],
         activeSourceImage: CGImage,
         activeExif: ExifMetadata,
+        activeOriginalMetadata: OriginalImageMetadata? = nil,
+        activeSourceFilename: String? = nil,
         preset: QuickImportPresetItem
     ) -> EditSession {
         let doc = preset.document ?? FrameDocument()
-        if showsBatchTemplateThumbnailStrip(forEntryCount: entries.count) {
+        if !entries.isEmpty {
             return EditSession(entries: entries, document: doc)
         } else {
             let entry = PhotoEntry(
                 pixelSize: CGSize(width: activeSourceImage.width, height: activeSourceImage.height),
                 exif: activeExif,
-                cgImage: activeSourceImage
+                cgImage: activeSourceImage,
+                originalMetadata: activeOriginalMetadata,
+                sourceFilename: activeSourceFilename
             )
             return EditSession(entries: [entry], document: doc)
         }
@@ -329,6 +359,8 @@ public struct QuickImportView: View {
             entries: batchEntries,
             activeSourceImage: activeSourceImage,
             activeExif: activeExif,
+            activeOriginalMetadata: activeOriginalMetadata,
+            activeSourceFilename: activeSourceFilename,
             preset: selectedPresetItem
         )
     }
@@ -744,11 +776,14 @@ public struct QuickImportView: View {
         sourceImageData: Data?,
         document: FrameDocument?,
         exif: ExifMetadata?,
+        originalMetadata: OriginalImageMetadata? = nil,
+        sourceFilename: String? = nil,
         batchID: UUID? = nil
     ) -> ArtworkRecord {
         let effectiveExportedData = (storagePolicy == .fullImage) ? exportedImageData : nil
         let docJSON = document.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
         let exifJSON = exif.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        let originalMetaData = originalMetadata?.encodedJSONData()
         let diskBytes = Int64(
             (effectiveExportedData?.count ?? 0)
             + (sourceImageData?.count ?? 0)
@@ -766,6 +801,8 @@ public struct QuickImportView: View {
             documentJSON: docJSON,
             batchID: batchID,
             exifJSON: exifJSON,
+            originalMetadataData: originalMetaData,
+            sourceFilename: sourceFilename,
             diskSizeBytes: diskBytes
         )
     }
@@ -779,6 +816,8 @@ public struct QuickImportView: View {
 
         let photo = activeSourceImage
         let exif = activeExif
+        let originalMeta = activeOriginalMetadata
+        let filename = activeSourceFilename
         let slices: [CGImage]
         if selectedPresetItem.isOriginal {
             slices = [photo]
@@ -801,7 +840,7 @@ public struct QuickImportView: View {
             : nil
         #else
         let urls = slices.compactMap { image in
-            try? ExportShareService.writeShareJPEG(image: image, exif: exif)
+            try? ExportShareService.writeShareJPEG(image: image, exif: exif, originalMetadata: originalMeta)
         }
         guard let firstURL = urls.first else { return }
         exportItems = urls
@@ -823,13 +862,22 @@ public struct QuickImportView: View {
             exportedImageData: fullData,
             sourceImageData: sourceData,
             document: selectedPresetItem.document,
-            exif: exif
+            exif: exif,
+            originalMetadata: originalMeta,
+            sourceFilename: filename
         )
         modelContext.insert(record)
         try? modelContext.save()
 
         #if os(macOS)
-        let written = ExportDirectoryService.shared.saveExportedImages(slices, exif: exif)
+        let fallbackName = exif.cameraDisplayString.isEmpty ? "PureAspectFrame" : exif.cameraDisplayString
+        let written = ExportDirectoryService.shared.saveExportedImages(
+            slices,
+            exif: exif,
+            originalMetadata: originalMeta,
+            sourceFilename: filename,
+            baseFilename: fallbackName
+        )
         if !written.isEmpty {
             ExportDirectoryService.shared.revealInFinder(urls: written)
         }
@@ -839,7 +887,8 @@ public struct QuickImportView: View {
     }
 
     private func performBatchExport() {
-        var allRenderedSlices: [CGImage] = []
+        var exportItemsToSave: [ExportDirectoryService.ExportItem] = []
+        var iosShareURLs: [URL] = []
         let doc = selectedPresetItem.document
         let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
         let batchID = UUID()
@@ -853,7 +902,29 @@ public struct QuickImportView: View {
             } else {
                 slices = QuickImportRendering.slices(document: doc!, photo: photo, exif: exif)
             }
-            allRenderedSlices.append(contentsOf: slices)
+
+            let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
+            exportItemsToSave.append(
+                ExportDirectoryService.ExportItem(
+                    slices: slices,
+                    exif: exif,
+                    originalMetadata: entry.originalMetadata,
+                    sourceFilename: entry.sourceFilename,
+                    fallbackBaseFilename: displayTitle
+                )
+            )
+
+            #if !os(macOS)
+            for slice in slices {
+                if let url = try? ExportShareService.writeShareJPEG(
+                    image: slice,
+                    exif: exif,
+                    originalMetadata: entry.originalMetadata
+                ) {
+                    iosShareURLs.append(url)
+                }
+            }
+            #endif
 
             // 寫入 ArtworkRecord（依設定預設儲存策略決定是否保存完整輸出圖片）
             if let firstSlice = slices.first {
@@ -864,7 +935,6 @@ public struct QuickImportView: View {
                 let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
                 let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
 
-                let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
                 let record = Self.makeExportedArtworkRecord(
                     title: displayTitle,
                     storagePolicy: policy,
@@ -875,6 +945,8 @@ public struct QuickImportView: View {
                     sourceImageData: sourceData,
                     document: doc,
                     exif: exif,
+                    originalMetadata: entry.originalMetadata,
+                    sourceFilename: entry.sourceFilename,
                     batchID: batchID
                 )
                 modelContext.insert(record)
@@ -883,14 +955,15 @@ public struct QuickImportView: View {
         try? modelContext.save()
 
         #if os(macOS)
-        let written = ExportDirectoryService.shared.saveExportedImages(allRenderedSlices, exif: nil, baseFilename: "BatchQuickExport")
+        let written = ExportDirectoryService.shared.saveExportedItems(exportItemsToSave)
         if !written.isEmpty {
             ExportDirectoryService.shared.revealInFinder(urls: written)
         }
         #else
-        let urls = allRenderedSlices.compactMap { try? ExportShareService.writeShareJPEG(image: $0, exif: nil) }
-        exportItems = urls
-        showingShareSheet = true
+        if !iosShareURLs.isEmpty {
+            exportItems = iosShareURLs
+            showingShareSheet = true
+        }
         #endif
     }
 }

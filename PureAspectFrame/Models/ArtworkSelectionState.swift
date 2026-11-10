@@ -72,4 +72,71 @@ public enum ArtworkExportHelper {
     public static func exportImages(for records: [ArtworkRecord]) -> [PlatformImage] {
         records.compactMap { exportImage(for: $0) }
     }
+
+    /// 取得單件作品最高畫質渲染切片（優先使用完整儲存圖或依 sourceImageData 重繪設定與切割切片）
+    public static func renderedSlices(for record: ArtworkRecord) -> [CGImage] {
+        let doc = record.document
+        let isSplit = (doc.layers.split?.count ?? 1) > 1
+        if (record.storagePolicy == .settingsOnly || isSplit || record.exportedImageData == nil),
+           let sourceData = record.sourceImageData,
+           let sourceCG = ImageDecodingService.createOrientedCGImage(from: sourceData) {
+            let crop = record.crops[record.id] ?? .identity
+            let slices = PhotoFinish.slices(document: doc, photo: sourceCG, crop: crop, exif: record.exif)
+            if !slices.isEmpty {
+                return slices
+            }
+        }
+
+        let fallbackData = record.exportedImageData ?? record.previewImageData ?? record.thumbnailData
+        if let data = fallbackData,
+           let cg = ImageDecodingService.createOrientedCGImage(from: data) {
+            return [cg]
+        }
+        if let img = exportImage(for: record), let cg = cgImage(from: img) {
+            return [cg]
+        }
+        return []
+    }
+
+    /// 建立保留完整原始照片資訊且使用全新檔名的暫存 JPEG 檔案清單（供 iOS 分享/存檔使用）
+    public static func exportShareFileURLs(for records: [ArtworkRecord]) -> [URL] {
+        var urls: [URL] = []
+        for record in records {
+            let slices = renderedSlices(for: record)
+            for slice in slices {
+                if let url = try? ExportShareService.writeShareJPEG(
+                    image: slice,
+                    exif: record.exif,
+                    originalMetadata: record.originalMetadata
+                ) {
+                    urls.append(url)
+                }
+            }
+        }
+        return urls
+    }
+
+    /// 建立 macOS 依原檔名/後綴規則導出用項目清單
+    public static func exportDirectoryItems(for records: [ArtworkRecord]) -> [ExportDirectoryService.ExportItem] {
+        records.compactMap { record in
+            let slices = renderedSlices(for: record)
+            guard !slices.isEmpty else { return nil }
+            let fallback = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ExportDirectoryService.ExportItem(
+                slices: slices,
+                exif: record.exif,
+                originalMetadata: record.originalMetadata,
+                sourceFilename: record.sourceFilename,
+                fallbackBaseFilename: (fallback.isEmpty || fallback == "Untitled") ? "PureAspectFrame" : fallback
+            )
+        }
+    }
+
+    private static func cgImage(from image: PlatformImage) -> CGImage? {
+        #if canImport(UIKit)
+        return image.cgImage
+        #elseif canImport(AppKit)
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #endif
+    }
 }

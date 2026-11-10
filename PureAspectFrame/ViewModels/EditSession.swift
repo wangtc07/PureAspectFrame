@@ -343,7 +343,13 @@ public final class EditSession {
             if let localId = item.entry.assetLocalIdentifier {
                 record.assetLocalIdentifier = localId
             }
-            if let sourceCG = item.entry.cgImage {
+            if let sourceFilename = item.entry.sourceFilename, !sourceFilename.isEmpty {
+                record.sourceFilename = sourceFilename
+            }
+            if let originalMetadataData = item.entry.originalMetadata?.encodedJSONData() {
+                record.originalMetadataData = originalMetadataData
+            }
+            if record.sourceImageData == nil, let sourceCG = item.entry.cgImage {
                 let sourceData = ArtworkImageCacheService.makeJPEG(from: sourceCG, maxDimension: 2560, compressionQuality: 0.85)
                 record.sourceImageData = sourceData
             }
@@ -402,11 +408,15 @@ public final class EditSession {
         // 1. 全部相片預先渲染
         let results = try await renderEntries(format: format, renderSliceHandler: renderSliceHandler)
 
-        // 2. 寫入暫存檔
+        // 2. 寫入暫存檔（包含完整原始照片中繼資料）
         var renderedFileURLs: [URL] = []
         for item in results {
             for slice in item.slices {
-                let url = try ExportShareService.writeShareJPEG(image: slice, exif: item.entry.exif)
+                let url = try ExportShareService.writeShareJPEG(
+                    image: slice,
+                    exif: item.entry.exif,
+                    originalMetadata: item.entry.originalMetadata
+                )
                 renderedFileURLs.append(url)
             }
         }
@@ -414,6 +424,30 @@ public final class EditSession {
         // 3. 全部成功，在同一個交易中執行 upsert
         try upsertRecords(from: results, in: context, storagePolicy: resolvedPolicy)
         return renderedFileURLs
+    }
+
+    /// 批次渲染並寫入作品庫紀錄後，直接回傳供 macOS 依原檔名/後綴設定寫出之 ExportItem 清單
+    public func exportDirectoryItems(
+        _ format: ExportFormat = .sns,
+        recordingIn context: ModelContext,
+        storagePolicy: StoragePolicy? = nil,
+        userDefaults: UserDefaults = .standard,
+        renderSliceHandler: ((FrameScene, CGImage?) async throws -> [CGImage])? = nil
+    ) async throws -> [ExportDirectoryService.ExportItem] {
+        guard !entries.isEmpty else { return [] }
+        let resolvedPolicy = storagePolicy ?? StoragePolicy.currentDefault(userDefaults: userDefaults)
+        let results = try await renderEntries(format: format, renderSliceHandler: renderSliceHandler)
+        try upsertRecords(from: results, in: context, storagePolicy: resolvedPolicy)
+        return results.map { item in
+            let fallback = item.entry.exif?.cameraDisplayString
+            return ExportDirectoryService.ExportItem(
+                slices: item.slices,
+                exif: item.entry.exif,
+                originalMetadata: item.entry.originalMetadata,
+                sourceFilename: item.entry.sourceFilename,
+                fallbackBaseFilename: (fallback?.isEmpty == false) ? fallback! : "PureAspectFrame"
+            )
+        }
     }
 }
 

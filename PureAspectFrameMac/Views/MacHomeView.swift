@@ -35,11 +35,19 @@ private struct QuickImportPayload: Identifiable {
         self.preset = preset
     }
 
-    init(image: CGImage, exif: ExifMetadata, preset: QuickImportPresetItem? = nil) {
+    init(
+        image: CGImage,
+        exif: ExifMetadata,
+        originalMetadata: OriginalImageMetadata? = nil,
+        sourceFilename: String? = nil,
+        preset: QuickImportPresetItem? = nil
+    ) {
         let entry = PhotoEntry(
             pixelSize: CGSize(width: image.width, height: image.height),
             exif: exif,
-            cgImage: image
+            cgImage: image,
+            originalMetadata: originalMetadata,
+            sourceFilename: sourceFilename
         )
         self.entries = [entry]
         self.preset = preset
@@ -508,8 +516,9 @@ public struct MacHomeView: View {
     }
 
     private func exportSingleArtwork(_ record: ArtworkRecord) {
-        if let img = ArtworkExportHelper.exportImage(for: record), let cg = img.cgImage {
-            let written = ExportDirectoryService.shared.saveExportedImages([cg], exif: nil, baseFilename: record.title)
+        let items = ArtworkExportHelper.exportDirectoryItems(for: [record])
+        if !items.isEmpty {
+            let written = ExportDirectoryService.shared.saveExportedItems(items)
             if !written.isEmpty {
                 ExportDirectoryService.shared.revealInFinder(urls: written)
             }
@@ -524,10 +533,9 @@ public struct MacHomeView: View {
 
     private func exportSelectedArtworks() {
         let selectedRecords = filteredArtworks.filter { selectionState.isSelected($0.id) }
-        let images = ArtworkExportHelper.exportImages(for: selectedRecords)
-        let cgImages = images.compactMap(\.cgImage)
-        if !cgImages.isEmpty {
-            let written = ExportDirectoryService.shared.saveExportedImages(cgImages, exif: nil, baseFilename: "BatchExport")
+        let items = ArtworkExportHelper.exportDirectoryItems(for: selectedRecords)
+        if !items.isEmpty {
+            let written = ExportDirectoryService.shared.saveExportedItems(items)
             if !written.isEmpty {
                 ExportDirectoryService.shared.revealInFinder(urls: written)
             }
@@ -806,11 +814,13 @@ public struct MacHomeView: View {
             for url in panel.urls {
                 guard let data = try? Data(contentsOf: url),
                       let cg = ImageDecodingService.createOrientedCGImage(from: data) else { continue }
-                let exif = ExifParserService.parse(imageData: data)
+                let parsed = ExifParserService.parseComplete(imageData: data)
                 let entry = PhotoEntry(
                     pixelSize: CGSize(width: cg.width, height: cg.height),
-                    exif: exif,
-                    cgImage: cg
+                    exif: parsed.exif,
+                    cgImage: cg,
+                    originalMetadata: parsed.originalMetadata,
+                    sourceFilename: url.lastPathComponent
                 )
                 entries.append(entry)
             }
@@ -831,8 +841,13 @@ public struct MacHomeView: View {
             if quickImport, let firstURL = panel.urls.first {
                 guard let data = try? Data(contentsOf: firstURL),
                       let cg = ImageDecodingService.createOrientedCGImage(from: data) else { return }
-                let exif = ExifParserService.parse(imageData: data)
-                quickImportPayload = QuickImportPayload(image: cg, exif: exif)
+                let parsed = ExifParserService.parseComplete(imageData: data)
+                quickImportPayload = QuickImportPayload(
+                    image: cg,
+                    exif: parsed.exif,
+                    originalMetadata: parsed.originalMetadata,
+                    sourceFilename: firstURL.lastPathComponent
+                )
             } else {
                 for url in panel.urls {
                     importImage(from: url)
@@ -846,16 +861,29 @@ public struct MacHomeView: View {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     if let url = url {
-                        DispatchQueue.main.async {
-                            importImage(from: url)
+                        let hasAccess = url.startAccessingSecurityScopedResource()
+                        let fileData = try? Data(contentsOf: url)
+                        if hasAccess {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                        if let fileData {
+                            DispatchQueue.main.async {
+                                importImageData(
+                                    fileData,
+                                    title: url.deletingPathExtension().lastPathComponent,
+                                    sourceFilename: url.lastPathComponent
+                                )
+                            }
                         }
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                let suggestedName = provider.suggestedName
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     if let data = data {
                         DispatchQueue.main.async {
-                            importImageData(data)
+                            let baseTitle = (suggestedName?.isEmpty == false) ? suggestedName! : "未命名相片"
+                            importImageData(data, title: baseTitle, sourceFilename: suggestedName)
                         }
                     }
                 }
@@ -865,18 +893,34 @@ public struct MacHomeView: View {
     }
 
     private func importImage(from url: URL) {
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         guard let data = try? Data(contentsOf: url) else { return }
-        importImageData(data, title: url.deletingPathExtension().lastPathComponent)
+        importImageData(
+            data,
+            title: url.deletingPathExtension().lastPathComponent,
+            sourceFilename: url.lastPathComponent
+        )
     }
 
-    private func importImageData(_ data: Data, title: String = "未命名相片") {
-        let exif = ExifParserService.parse(imageData: data)
+    private func importImageData(
+        _ data: Data,
+        title: String = "未命名相片",
+        sourceFilename: String? = nil
+    ) {
+        let parsed = ExifParserService.parseComplete(imageData: data)
         let record = ArtworkRecord(
             title: title,
             storagePolicy: StoragePolicy.currentDefault(),
-            sourceImageData: data
+            sourceImageData: data,
+            originalMetadataData: parsed.originalMetadata?.encodedJSONData(),
+            sourceFilename: sourceFilename
         )
-        record.exifJSON = (try? JSONEncoder().encode(exif)).flatMap { String(data: $0, encoding: .utf8) }
+        record.exifJSON = (try? JSONEncoder().encode(parsed.exif)).flatMap { String(data: $0, encoding: .utf8) }
         
         // 生成縮圖
         if let cg = ImageDecodingService.createOrientedCGImage(from: data, maxPixelSize: 512),

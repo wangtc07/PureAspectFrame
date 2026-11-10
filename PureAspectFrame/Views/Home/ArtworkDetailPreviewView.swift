@@ -978,19 +978,19 @@ public struct ArtworkDetailPreviewView: View {
 
     private func exportArtwork(_ record: ArtworkRecord) {
         #if os(macOS)
-        if let img = ArtworkExportHelper.exportImage(for: record),
-           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            let written = ExportDirectoryService.shared.saveExportedImages(
-                [cg],
-                exif: record.exif,
-                baseFilename: record.title.isEmpty ? "PureAspectFrame" : record.title
-            )
+        let items = ArtworkExportHelper.exportDirectoryItems(for: [record])
+        if !items.isEmpty {
+            let written = ExportDirectoryService.shared.saveExportedItems(items)
             if !written.isEmpty {
                 ExportDirectoryService.shared.revealInFinder(urls: written)
             }
         }
         #else
-        if let img = loadUIImage(for: record) ?? ArtworkExportHelper.exportImage(for: record) {
+        let urls = ArtworkExportHelper.exportShareFileURLs(for: [record])
+        if !urls.isEmpty {
+            shareItems = urls
+            showingShareSheet = true
+        } else if let img = loadUIImage(for: record) ?? ArtworkExportHelper.exportImage(for: record) {
             shareItems = [img]
             showingShareSheet = true
         }

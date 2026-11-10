@@ -27,6 +27,7 @@ public struct HomeView: View {
     @State private var quickImportBatchEntries: [PhotoEntry] = []
     @State private var loadedCGImage: CGImage? = DemoImageProvider.makeDemoImage()
     @State private var loadedExif: ExifMetadata = DemoImageProvider.demoExif
+    @State private var loadedOriginalMetadata: OriginalImageMetadata? = nil
     
     // 漸進式載入與提示狀態
     @State private var isImportingPhoto: Bool = false
@@ -120,7 +121,8 @@ public struct HomeView: View {
                             get: { loadedCGImage ?? DemoImageProvider.makeDemoImage() },
                             set: { loadedCGImage = $0 }
                         ),
-                        exifMetadata: loadedExif
+                        exifMetadata: loadedExif,
+                        originalMetadata: loadedOriginalMetadata
                     )
                 }
             }
@@ -178,6 +180,7 @@ public struct HomeView: View {
                 if let first = entries.first {
                     loadedCGImage = first.cgImage
                     loadedExif = first.exif ?? ExifMetadata()
+                    loadedOriginalMetadata = first.originalMetadata
                     loadedAssetLocalIdentifier = first.assetLocalIdentifier
 
                     if targetQuickImport {
@@ -577,7 +580,11 @@ public struct HomeView: View {
     
     // MARK: - 作品導出與刪除操作
     private func exportSingleArtwork(_ record: ArtworkRecord) {
-        if let img = ArtworkExportHelper.exportImage(for: record) {
+        let urls = ArtworkExportHelper.exportShareFileURLs(for: [record])
+        if !urls.isEmpty {
+            exportItems = urls
+            showingShareSheet = true
+        } else if let img = ArtworkExportHelper.exportImage(for: record) {
             exportItems = [img]
             showingShareSheet = true
         }
@@ -598,10 +605,16 @@ public struct HomeView: View {
     
     private func exportSelectedArtworks() {
         let selectedRecords = artworks.filter { selectionState.isSelected($0.id) }
-        let images = ArtworkExportHelper.exportImages(for: selectedRecords)
-        if !images.isEmpty {
-            exportItems = images
+        let urls = ArtworkExportHelper.exportShareFileURLs(for: selectedRecords)
+        if !urls.isEmpty {
+            exportItems = urls
             showingShareSheet = true
+        } else {
+            let images = ArtworkExportHelper.exportImages(for: selectedRecords)
+            if !images.isEmpty {
+                exportItems = images
+                showingShareSheet = true
+            }
         }
     }
     
@@ -620,11 +633,13 @@ public struct HomeView: View {
     private func loadPickedPhotoEntry(from item: PhotosPickerItem) async -> PhotoEntry? {
         var loadedData: Data? = nil
         var loadedOrientationCG: CGImage? = nil
+        var sourceFilename: String? = nil
 
         // 1. 優先透過 PhotoKit 請求當前編輯版本 (.current) 之 UIImage，完美保留相簿內旋轉與編輯後之方向
         if let localId = item.itemIdentifier {
             let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
             if let asset = fetchResult.firstObject {
+                sourceFilename = PHAssetResource.assetResources(for: asset).first?.originalFilename
                 let options = PHImageRequestOptions()
                 options.version = .current
                 options.isNetworkAccessAllowed = true
@@ -632,23 +647,37 @@ public struct HomeView: View {
                 options.isSynchronous = false
 
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    var didResume = false
                     PHImageManager.default().requestImage(
                         for: asset,
                         targetSize: PHImageManagerMaximumSize,
                         contentMode: .default,
                         options: options
-                    ) { uiImg, _ in
-                        if let uiImg {
+                    ) { uiImg, info in
+                        let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                        if let uiImg, !isDegraded {
                             loadedOrientationCG = uiImg.normalizedCGImage()
+                            if !didResume {
+                                didResume = true
+                                continuation.resume()
+                            }
+                        } else if !isDegraded {
+                            if !didResume {
+                                didResume = true
+                                continuation.resume()
+                            }
                         }
-                        continuation.resume()
                     }
                 }
 
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    var didResume = false
                     PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
                         loadedData = data
-                        continuation.resume()
+                        if !didResume {
+                            didResume = true
+                            continuation.resume()
+                        }
                     }
                 }
             }
@@ -673,12 +702,14 @@ public struct HomeView: View {
         }
 
         guard let finalCG = loadedOrientationCG else { return nil }
-        let exif = loadedData.map { ExifParserService.parse(imageData: $0) } ?? ExifMetadata()
+        let parsed = loadedData.map { ExifParserService.parseComplete(imageData: $0) }
         return PhotoEntry(
             pixelSize: CGSize(width: finalCG.width, height: finalCG.height),
-            exif: exif,
+            exif: parsed?.exif ?? ExifMetadata(),
             assetLocalIdentifier: item.itemIdentifier,
-            cgImage: finalCG
+            cgImage: finalCG,
+            originalMetadata: parsed?.originalMetadata,
+            sourceFilename: sourceFilename
         )
     }
 
@@ -705,9 +736,12 @@ public struct HomeView: View {
         }
 
         #if canImport(UIKit)
-        if let uiImg = UIImage(data: payload.imageData), let cgImg = uiImg.cgImage {
+        if let uiImg = UIImage(data: payload.imageData),
+           let cgImg = uiImg.normalizedCGImage() {
+            let parsed = ExifParserService.parseComplete(imageData: payload.imageData)
             self.loadedCGImage = cgImg
-            self.loadedExif = payload.exif ?? ExifParserService.parse(imageData: payload.imageData)
+            self.loadedExif = payload.exif ?? parsed.exif
+            self.loadedOriginalMetadata = parsed.originalMetadata
             self.loadedAssetLocalIdentifier = nil
             self.quickImportBatchEntries = []
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {

@@ -117,27 +117,38 @@ public struct ShareActivityView: View {
 
         guard panel.runModal() == .OK, let folderURL = panel.url else { return }
         var written: [URL] = []
-        let timestamp = Int(Date().timeIntervalSince1970)
+        let mode = ExportDirectoryService.filenameMode()
+        var reservedPaths = Set<String>()
 
         if !fileURLs.isEmpty {
-            for (idx, srcURL) in fileURLs.enumerated() {
-                let destName = fileURLs.count > 1
-                    ? "PureAspectFrame_\(timestamp)_\(idx + 1).\(srcURL.pathExtension.isEmpty ? "jpg" : srcURL.pathExtension)"
-                    : "PureAspectFrame_\(timestamp).\(srcURL.pathExtension.isEmpty ? "jpg" : srcURL.pathExtension)"
-                let destURL = folderURL.appendingPathComponent(destName)
-                try? FileManager.default.removeItem(at: destURL)
-                if (try? FileManager.default.copyItem(at: srcURL, to: destURL)) != nil {
-                    written.append(destURL)
+            for srcURL in fileURLs {
+                let destURLs = ExportDirectoryService.resolveSliceURLs(
+                    in: folderURL,
+                    sourceFilename: srcURL.lastPathComponent,
+                    fallbackBaseFilename: "PureAspectFrame",
+                    sliceCount: 1,
+                    mode: mode,
+                    reservedLowercasedPaths: &reservedPaths
+                )
+                if let destURL = destURLs.first {
+                    try? FileManager.default.removeItem(at: destURL)
+                    if (try? FileManager.default.copyItem(at: srcURL, to: destURL)) != nil {
+                        written.append(destURL)
+                    }
                 }
             }
         } else {
-            for (idx, img) in images.enumerated() {
-                let destName = images.count > 1
-                    ? "PureAspectFrame_\(timestamp)_\(idx + 1).jpg"
-                    : "PureAspectFrame_\(timestamp).jpg"
-                let destURL = folderURL.appendingPathComponent(destName)
-                if let data = img.jpegData(compressionQuality: 0.95) {
-                    try? data.write(to: destURL)
+            for img in images {
+                let destURLs = ExportDirectoryService.resolveSliceURLs(
+                    in: folderURL,
+                    sourceFilename: nil,
+                    fallbackBaseFilename: "PureAspectFrame",
+                    sliceCount: 1,
+                    mode: mode,
+                    reservedLowercasedPaths: &reservedPaths
+                )
+                if let destURL = destURLs.first, let data = img.jpegData(compressionQuality: 0.95) {
+                    try? data.write(to: destURL, options: .atomic)
                     written.append(destURL)
                 }
             }

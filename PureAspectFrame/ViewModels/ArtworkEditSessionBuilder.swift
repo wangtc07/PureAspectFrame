@@ -40,7 +40,9 @@ public enum ArtworkEditSessionBuilder {
             pixelSize: CGSize(width: cg.width, height: cg.height),
             exif: record.exif,
             assetLocalIdentifier: record.assetLocalIdentifier,
-            cgImage: cg
+            cgImage: cg,
+            originalMetadata: record.originalMetadata,
+            sourceFilename: record.sourceFilename
         )
 
         let session = EditSession(
@@ -79,8 +81,14 @@ public enum ArtworkEditSessionBuilder {
                     PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
                         guard !hasResumed else { return }
                         hasResumed = true
-                        if let data, let uiImg = UIImage(data: data) {
-                            loadedCG = uiImg.normalizedCGImage()
+                        if let data {
+                            if record.originalMetadataData == nil,
+                               let metaData = ExifParserService.extractOriginalMetadata(from: data)?.encodedJSONData() {
+                                record.originalMetadataData = metaData
+                            }
+                            if let uiImg = UIImage(data: data) {
+                                loadedCG = uiImg.normalizedCGImage()
+                            }
                         }
                         continuation.resume()
                     }

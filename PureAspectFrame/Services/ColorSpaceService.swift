@@ -43,10 +43,11 @@ public nonisolated final class ColorSpaceService: Sendable {
         return context.makeImage() ?? image
     }
     
-    /// 將渲染後的 CGImage 寫出為 JPEG 或 PNG Data，並無損寫入原始 EXIF / TIFF 元資料
+    /// 將渲染後的 CGImage 寫出為 JPEG Data（維持 sRGB 色彩空間），並完整無損寫回原始照片之 EXIF / TIFF / GPS / IPTC / XMP / Maker 元資料
     public static func exportImageWithMetadata(
         image: CGImage,
         metadata: ExifMetadata?,
+        originalMetadata: OriginalImageMetadata? = nil,
         compressionQuality: Double = 0.95
     ) -> Data? {
         let convertedImage = convertTosRGB(image) ?? image
@@ -61,22 +62,50 @@ public nonisolated final class ColorSpaceService: Sendable {
             return nil
         }
         
-        var properties: [String: Any] = [
-            kCGImageDestinationLossyCompressionQuality as String: compressionQuality
-        ]
-        
+        var properties: [String: Any] = originalMetadata?.imageProperties ?? [:]
+        properties.removeValue(forKey: kCGImagePropertyProfileName as String)
+        properties.removeValue(forKey: kCGImagePropertyPixelWidth as String)
+        properties.removeValue(forKey: kCGImagePropertyPixelHeight as String)
+        properties.removeValue(forKey: kCGImagePropertyHasAlpha as String)
+        properties.removeValue(forKey: "ThumbnailImages")
+        properties[kCGImagePropertyOrientation as String] = 1
+        properties[kCGImageDestinationLossyCompressionQuality as String] = compressionQuality
+
+        var tiffDict = (properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
+        tiffDict[kCGImagePropertyTIFFOrientation as String] = 1
+
+        var exifDict = (properties[kCGImagePropertyExifDictionary as String] as? [String: Any]) ?? [:]
+        exifDict[kCGImagePropertyExifColorSpace as String] = 1
+        exifDict[kCGImagePropertyExifPixelXDimension as String] = convertedImage.width
+        exifDict[kCGImagePropertyExifPixelYDimension as String] = convertedImage.height
+
         if let meta = metadata {
-            var tiffDict: [String: Any] = [:]
-            if let make = meta.make { tiffDict[kCGImagePropertyTIFFMake as String] = make }
-            if let model = meta.model { tiffDict[kCGImagePropertyTIFFModel as String] = model }
-            
-            var exifDict: [String: Any] = [:]
-            if let lens = meta.lensModel { exifDict[kCGImagePropertyExifLensModel as String] = lens }
-            if let fl = meta.focalLength { exifDict[kCGImagePropertyExifFocalLength as String] = fl }
-            if let fl35 = meta.focalLengthIn35mm { exifDict[kCGImagePropertyExifFocalLenIn35mmFilm as String] = fl35 }
-            if let fn = meta.fNumber { exifDict[kCGImagePropertyExifFNumber as String] = fn }
-            if let iso = meta.iso { exifDict[kCGImagePropertyExifISOSpeedRatings as String] = [iso] }
-            if let ss = meta.shutterSpeed, let seconds = parseShutterSpeedToSeconds(ss), seconds > 0 {
+            if tiffDict[kCGImagePropertyTIFFMake as String] == nil, let make = meta.make {
+                tiffDict[kCGImagePropertyTIFFMake as String] = make
+            }
+            if tiffDict[kCGImagePropertyTIFFModel as String] == nil, let model = meta.model {
+                tiffDict[kCGImagePropertyTIFFModel as String] = model
+            }
+
+            if exifDict[kCGImagePropertyExifLensModel as String] == nil, let lens = meta.lensModel {
+                exifDict[kCGImagePropertyExifLensModel as String] = lens
+            }
+            if exifDict[kCGImagePropertyExifFocalLength as String] == nil, let fl = meta.focalLength {
+                exifDict[kCGImagePropertyExifFocalLength as String] = fl
+            }
+            if exifDict[kCGImagePropertyExifFocalLenIn35mmFilm as String] == nil, let fl35 = meta.focalLengthIn35mm {
+                exifDict[kCGImagePropertyExifFocalLenIn35mmFilm as String] = fl35
+            }
+            if exifDict[kCGImagePropertyExifFNumber as String] == nil, let fn = meta.fNumber {
+                exifDict[kCGImagePropertyExifFNumber as String] = fn
+            }
+            if exifDict[kCGImagePropertyExifISOSpeedRatings as String] == nil, let iso = meta.iso {
+                exifDict[kCGImagePropertyExifISOSpeedRatings as String] = [iso]
+            }
+            if exifDict[kCGImagePropertyExifExposureTime as String] == nil,
+               let ss = meta.shutterSpeed,
+               let seconds = parseShutterSpeedToSeconds(ss),
+               seconds > 0 {
                 exifDict[kCGImagePropertyExifExposureTime as String] = seconds
             }
             if let date = meta.dateTimeOriginal {
@@ -84,16 +113,49 @@ public nonisolated final class ColorSpaceService: Sendable {
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
                 let dateString = formatter.string(from: date)
-                exifDict[kCGImagePropertyExifDateTimeOriginal as String] = dateString
-                exifDict[kCGImagePropertyExifDateTimeDigitized as String] = dateString
-                tiffDict[kCGImagePropertyTIFFDateTime as String] = dateString
+                if exifDict[kCGImagePropertyExifDateTimeOriginal as String] == nil {
+                    exifDict[kCGImagePropertyExifDateTimeOriginal as String] = dateString
+                }
+                if exifDict[kCGImagePropertyExifDateTimeDigitized as String] == nil {
+                    exifDict[kCGImagePropertyExifDateTimeDigitized as String] = dateString
+                }
+                if tiffDict[kCGImagePropertyTIFFDateTime as String] == nil {
+                    tiffDict[kCGImagePropertyTIFFDateTime as String] = dateString
+                }
             }
-            
+        }
+
+        if !tiffDict.isEmpty {
             properties[kCGImagePropertyTIFFDictionary as String] = tiffDict
+        }
+        if !exifDict.isEmpty {
             properties[kCGImagePropertyExifDictionary as String] = exifDict
         }
-        
-        CGImageDestinationAddImage(destination, convertedImage, properties as CFDictionary)
+
+        if let xmpData = originalMetadata?.xmpData,
+           let xmpMeta = CGImageMetadataCreateFromXMPData(xmpData as CFData),
+           let mutMeta = CGImageMetadataCreateMutableCopy(xmpMeta) {
+            CGImageMetadataSetValueMatchingImageProperty(
+                mutMeta,
+                kCGImagePropertyTIFFDictionary,
+                kCGImagePropertyTIFFOrientation,
+                1 as CFNumber
+            )
+            CGImageMetadataSetValueMatchingImageProperty(
+                mutMeta,
+                kCGImagePropertyExifDictionary,
+                kCGImagePropertyExifColorSpace,
+                1 as CFNumber
+            )
+            CGImageMetadataRemoveTagWithPath(mutMeta, nil, "exif:PixelXDimension" as CFString)
+            CGImageMetadataRemoveTagWithPath(mutMeta, nil, "exif:PixelYDimension" as CFString)
+            CGImageMetadataRemoveTagWithPath(mutMeta, nil, "tiff:ImageWidth" as CFString)
+            CGImageMetadataRemoveTagWithPath(mutMeta, nil, "tiff:ImageLength" as CFString)
+            properties[kCGImageDestinationMergeMetadata as String] = true
+            CGImageDestinationAddImageAndMetadata(destination, convertedImage, mutMeta, properties as CFDictionary)
+        } else {
+            CGImageDestinationAddImage(destination, convertedImage, properties as CFDictionary)
+        }
         
         guard CGImageDestinationFinalize(destination) else {
             return nil
@@ -117,16 +179,22 @@ public nonisolated final class ColorSpaceService: Sendable {
         return Double(clean)
     }
     
-    /// 建立分享用暫存 JPEG 檔案 (包含完整 EXIF 元資料)
+    /// 建立分享用暫存 JPEG 檔案 (保留完整原始照片資訊並使用全新檔名)
     public static func writeShareJPEG(
         image: CGImage,
-        exif: ExifMetadata?
+        exif: ExifMetadata?,
+        originalMetadata: OriginalImageMetadata? = nil
     ) throws -> URL {
-        guard let data = exportImageWithMetadata(image: image, metadata: exif, compressionQuality: 0.95) else {
+        guard let data = exportImageWithMetadata(
+            image: image,
+            metadata: exif,
+            originalMetadata: originalMetadata,
+            compressionQuality: 0.95
+        ) else {
             throw ExportError.jpegEncodingFailed
         }
         let tempDir = FileManager.default.temporaryDirectory
-        let fileName = "share_\(UUID().uuidString).jpg"
+        let fileName = "PureAspectFrame_\(UUID().uuidString.prefix(8)).jpg"
         let fileURL = tempDir.appendingPathComponent(fileName)
         do {
             try data.write(to: fileURL, options: .atomic)
