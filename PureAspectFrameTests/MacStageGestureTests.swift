@@ -20,6 +20,15 @@ struct MacStageGestureTests {
         #expect(!t.isZoomed)
     }
 
+    @Test func testStageTransformKeepsRenderedOutputAcrossToggles() {
+        let t = StageTransform()
+        #expect(t.outputImages.isEmpty)
+        t.outputImages = [DemoImageProvider.makeDemoImage(width: 40, height: 30)]
+        t.reset()
+        // 重置位置縮放不應清掉已算好的成品（開關成品預覽時先顯示它，避免閃一下）
+        #expect(t.outputImages.count == 1)
+    }
+
     // MARK: - 兩指點按：100% 與恢復
     @Test func testSmartZoomTogglesBetweenActualAndFit() {
         #expect(StageTransform.smartZoomTarget(current: 1, actual: 3) == 3)

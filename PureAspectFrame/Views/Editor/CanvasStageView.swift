@@ -385,8 +385,7 @@ public struct CanvasStageView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 #if os(macOS)
-                .background(
-                    MacTrackpadGestureMonitor(
+                .macTrackpadGestures(
                         isZoomed: { stageTransform.isZoomed },
                         onPan: { delta in
                             stageZoomOffset = CGSize(
@@ -406,7 +405,6 @@ public struct CanvasStageView: View {
                                 actualScale: actualPhotoScale(scene: scene, visualFit: visualFit)
                             )
                         }
-                    )
                 )
                 #endif
                 #if os(macOS)

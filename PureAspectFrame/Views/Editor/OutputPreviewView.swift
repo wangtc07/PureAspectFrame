@@ -132,7 +132,11 @@ struct OutputPreviewView: View {
     var reservedBottom: CGFloat = 0
     @Binding var showsCalculatingVeil: Bool
     @Environment(\.displayScale) private var displayScale
-    @State private var images: [CGImage] = []
+    /// 算好的成品放在共用狀態裡，重新打開成品預覽時先直接顯示上一張，不會空白閃一下。
+    private var images: [CGImage] {
+        get { transform.outputImages }
+        nonmutating set { transform.outputImages = newValue }
+    }
     /// 與畫布舞台共用時（macOS）切換成品預覽不會重置位置與縮放；沒有傳入就用自己的。
     var sharedTransform: StageTransform?
     @State private var ownTransform = StageTransform()
@@ -213,12 +217,19 @@ struct OutputPreviewView: View {
             displayScale: displayScale
         )
         let maxScale = max(OutputPreviewLayout.comfortableMaximumScale, actualScale)
+        #if os(macOS)
+        // 與畫布舞台完全同一套：內容置於工具上方剩餘區域中心，縮放以整個舞台中心為錨點，切換時不位移。
+        let shownOffset = offset
+        let restingShift = viewport.height - container.height
+        #else
         let shownOffset = OutputPreviewLayout.clampedOffset(
             proposed: offset,
             scale: scale,
             fitted: fitted,
             viewport: viewport
         )
+        let restingShift: CGFloat = 0
+        #endif
         return ZStack {
             Color.clear
                 .contentShape(Rectangle())
@@ -231,15 +242,20 @@ struct OutputPreviewView: View {
                 .resizable()
                 .interpolation(.none)
                 .frame(width: fitted.width, height: fitted.height)
+                #if os(macOS)
+                .offset(y: restingShift / 2)
+                .scaleEffect(scale, anchor: .center)
+                .offset(shownOffset)
+                #else
                 .scaleEffect(scale, anchor: .center)
                 .offset(shownOffset)
                 .position(x: container.width / 2, y: viewport.height / 2)
+                #endif
                 .allowsHitTesting(false)
         }
         .frame(width: container.width, height: container.height)
         #if os(macOS)
-        .background(
-            MacTrackpadGestureMonitor(
+        .macTrackpadGestures(
                 isZoomed: { transform.isZoomed },
                 onPan: { delta in
                     let settled = OutputPreviewLayout.clampedOffset(
@@ -266,7 +282,6 @@ struct OutputPreviewView: View {
                         viewport: viewport
                     )
                 }
-            )
         )
         .macGrabCursor(isGrabbable: transform.isZoomed, isDragging: dragOrigin != nil)
         .overlay(alignment: .topTrailing) {

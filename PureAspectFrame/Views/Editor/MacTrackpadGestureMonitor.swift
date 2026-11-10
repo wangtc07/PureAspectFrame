@@ -4,88 +4,110 @@ import AppKit
 
 /// 比照 macOS「照片」的觸控板手勢：
 /// 雙指滑動移動（已放大時）、雙指左右快速滑動切換上下一張（未放大時）、雙指點按放大 100% 與恢復。
-/// 用事件監聽而非覆蓋層，不會搶走其他手勢（裁切、白框拖曳）的點擊。
-struct MacTrackpadGestureMonitor: NSViewRepresentable {
-    /// 回傳 true 代表目前已放大，雙指滑動用來移動。
+/// 只用事件監聽，不放任何 NSView 進畫面，避免攔截點擊（長按裁切、白框拖曳、雙擊）。
+@MainActor
+final class MacTrackpadGestureHolder {
+    var frame: CGRect = .zero
+    var isZoomed: () -> Bool = { false }
+    var onPan: (CGSize) -> Void = { _ in }
+    var onSwipe: (TrackpadSwipeInterpreter.Direction) -> Void = { _ in }
+    var onSmartZoom: (CGSize) -> Void = { _ in }
+    private var monitor: Any?
+    private var swipe = TrackpadSwipeInterpreter()
+
+    func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .smartMagnify]) { [weak self] event in
+            guard let self else { return event }
+            return MainActor.assumeIsolated { self.handle(event) }
+        }
+    }
+
+    func remove() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard let window = event.window, let contentView = window.contentView, frame.width > 0 else { return event }
+        let location = CGPoint(
+            x: event.locationInWindow.x,
+            y: contentView.bounds.height - event.locationInWindow.y
+        )
+        guard frame.contains(location) else { return event }
+        // 游標在清單或側邊欄等捲動區域上時不攔截
+        if let hit = contentView.hitTest(event.locationInWindow), hit.enclosingScrollView != nil {
+            return event
+        }
+
+        switch event.type {
+        case .smartMagnify:
+            onSmartZoom(CGSize(width: location.x - frame.midX, height: location.y - frame.midY))
+            return nil
+        case .scrollWheel:
+            if isZoomed() {
+                onPan(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+                return nil
+            }
+            let began = event.phase.contains(.began) || event.phase.contains(.mayBegin)
+            let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+            if let direction = swipe.feed(
+                deltaX: event.scrollingDeltaX,
+                deltaY: event.scrollingDeltaY,
+                began: began,
+                ended: ended,
+                isMomentum: !event.momentumPhase.isEmpty
+            ) {
+                onSwipe(direction)
+            }
+            return nil
+        default:
+            return event
+        }
+    }
+}
+
+struct MacTrackpadGestureModifier: ViewModifier {
     var isZoomed: () -> Bool
-    /// 已放大時的雙指滑動位移（已含自然捲動方向，內容跟著手指）。
     var onPan: (CGSize) -> Void
-    /// 未放大時的左右快速滑動。
     var onSwipe: (TrackpadSwipeInterpreter.Direction) -> Void
-    /// 雙指點按。anchor 為游標相對畫面中心的位置（y 向下）。
     var onSmartZoom: (CGSize) -> Void
+    @State private var holder = MacTrackpadGestureHolder()
 
-    func makeNSView(context: Context) -> MonitorView {
-        let view = MonitorView()
-        view.owner = self
-        return view
+    func body(content: Content) -> some View {
+        holder.isZoomed = isZoomed
+        holder.onPan = onPan
+        holder.onSwipe = onSwipe
+        holder.onSmartZoom = onSmartZoom
+        return content.background {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .global)
+                Color.clear
+                    .onAppear {
+                        holder.frame = frame
+                        holder.install()
+                    }
+                    .onChange(of: frame) { _, newFrame in holder.frame = newFrame }
+                    .onDisappear { holder.remove() }
+            }
+            .allowsHitTesting(false)
+        }
     }
+}
 
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.owner = self
-    }
-
-    final class MonitorView: NSView {
-        var owner: MacTrackpadGestureMonitor?
-        private var monitor: Any?
-        private var swipe = TrackpadSwipeInterpreter()
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            removeMonitor()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .smartMagnify]) { [weak self] event in
-                self?.handle(event) ?? event
-            }
-        }
-
-        deinit { removeMonitor() }
-
-        private func removeMonitor() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
-
-        private func handle(_ event: NSEvent) -> NSEvent? {
-            guard let window, event.window === window, let owner else { return event }
-            let local = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(local) else { return event }
-            // 游標在捲動視窗（側邊欄、清單）上時不攔截：只處理本畫面範圍內、且沒有被其他 NSScrollView 命中的事件
-            if let hit = window.contentView?.hitTest(event.locationInWindow),
-               hit.enclosingScrollView != nil {
-                return event
-            }
-
-            switch event.type {
-            case .smartMagnify:
-                owner.onSmartZoom(CGSize(
-                    width: local.x - bounds.midX,
-                    height: -(local.y - bounds.midY)
-                ))
-                return nil
-            case .scrollWheel:
-                if owner.isZoomed() {
-                    owner.onPan(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
-                    return nil
-                }
-                let began = event.phase.contains(.began) || event.phase.contains(.mayBegin)
-                let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
-                if let direction = swipe.feed(
-                    deltaX: event.scrollingDeltaX,
-                    deltaY: event.scrollingDeltaY,
-                    began: began,
-                    ended: ended,
-                    isMomentum: !event.momentumPhase.isEmpty
-                ) {
-                    owner.onSwipe(direction)
-                }
-                return nil
-            default:
-                return event
-            }
-        }
+extension View {
+    func macTrackpadGestures(
+        isZoomed: @escaping () -> Bool,
+        onPan: @escaping (CGSize) -> Void,
+        onSwipe: @escaping (TrackpadSwipeInterpreter.Direction) -> Void,
+        onSmartZoom: @escaping (CGSize) -> Void
+    ) -> some View {
+        modifier(MacTrackpadGestureModifier(
+            isZoomed: isZoomed,
+            onPan: onPan,
+            onSwipe: onSwipe,
+            onSmartZoom: onSmartZoom
+        ))
     }
 }
 

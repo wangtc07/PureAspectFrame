@@ -11,6 +11,8 @@ public final class StageTransform {
     var baseOffset: CGSize = .zero
     /// 單指按住拖動中（用來把滑鼠換成抓取中的手）。
     var isPanning = false
+    /// 最近一次算好的成品預覽（共用，重新打開成品預覽時先顯示它）。
+    var outputImages: [CGImage] = []
 
     var isZoomed: Bool {
         scale > 1.02
