@@ -895,15 +895,13 @@ struct UIWorkflowTests {
     }
 
     // MARK: - 快速導入與導出 (Quick Import / Quick Export) 規格測試
-    @Test func testQuickImportInitialStateIsOriginalPhoto() {
-        // 無已儲存模板（或使用者已清空模板庫）時，不應強行塞回「預設 4:5 白邊」，首項且僅為「原圖」
+    @Test func testQuickImportAvailablePresetsExcludesOriginalPhoto() {
+        // 1. 無已儲存模板（或使用者已清空模板庫）時，不強行塞回預設模板，且不包含「原圖」
         let presetsEmpty = QuickImportPresetItem.availablePresets(savedTemplates: [])
-        #expect(presetsEmpty.count == 1)
-        #expect(presetsEmpty.first?.isOriginal == true)
-        #expect(presetsEmpty.first?.name == "原圖")
-        #expect(presetsEmpty.first?.document == nil)
+        #expect(presetsEmpty.isEmpty)
+        #expect(!presetsEmpty.contains(where: { $0.isOriginal || $0.name == "原圖" }))
 
-        // 當模板庫含有已儲存模板時，原圖在首位、後續依序帶出已存模板
+        // 2. 當模板庫含有已儲存模板時，首項直接為第一個已存模板，清單中不包含「原圖」
         let defaultDoc = QuickImportRendering.document(for: nil)
         let builtInTemplate = FrameTemplate(
             name: "預設 4:5 白邊",
@@ -914,11 +912,42 @@ struct UIWorkflowTests {
             document: defaultDoc,
             isBuiltIn: true
         )
-        let presetsWithTemplates = QuickImportPresetItem.availablePresets(savedTemplates: [builtInTemplate])
+        let customTemplate = FrameTemplate(
+            name: "0.25",
+            canvasRatio: .ig4x5,
+            internalRatio: .square1x1,
+            borderSettings: BorderSettings(),
+            backgroundMode: .white,
+            document: defaultDoc
+        )
+        let presetsWithTemplates = QuickImportPresetItem.availablePresets(savedTemplates: [builtInTemplate, customTemplate])
         #expect(presetsWithTemplates.count == 2)
-        #expect(presetsWithTemplates[0].isOriginal == true)
-        #expect(presetsWithTemplates[1].name == "預設 4:5 白邊")
-        #expect(presetsWithTemplates[1].document != nil)
+        #expect(presetsWithTemplates[0].isOriginal == false)
+        #expect(presetsWithTemplates[0].name == "預設 4:5 白邊")
+        #expect(presetsWithTemplates[0].document != nil)
+        #expect(presetsWithTemplates[1].name == "0.25")
+        #expect(!presetsWithTemplates.contains(where: { $0.isOriginal || $0.name == "原圖" }))
+
+        // 3. QuickImportView 初始預選解析：未指定 initialPreset 時自動選中清單第一個模板
+        let resolvedFirst = QuickImportView.resolvedInitialPreset(
+            initialPreset: nil,
+            availablePresets: presetsWithTemplates
+        )
+        #expect(resolvedFirst.id == presetsWithTemplates[0].id)
+        #expect(resolvedFirst.isOriginal == false)
+
+        let resolvedExplicit = QuickImportView.resolvedInitialPreset(
+            initialPreset: presetsWithTemplates[1],
+            availablePresets: presetsWithTemplates
+        )
+        #expect(resolvedExplicit.id == presetsWithTemplates[1].id)
+
+        let resolvedFallback = QuickImportView.resolvedInitialPreset(
+            initialPreset: nil,
+            availablePresets: []
+        )
+        #expect(resolvedFallback.isOriginal == false)
+        #expect(resolvedFallback.document != nil)
     }
 
     @Test func testQuickImportBatchEntriesAndMultiEntryEditSession() {

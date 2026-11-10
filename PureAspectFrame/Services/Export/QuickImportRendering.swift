@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// 快速導入預設項目（原圖、內建預設、或使用者自訂模板）
+/// 快速導入預設項目（內建預設或使用者自訂模板）
 public struct QuickImportPresetItem: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
@@ -42,13 +42,7 @@ public struct QuickImportPresetItem: Identifiable, Hashable, Sendable {
 
     @MainActor
     public static func availablePresets(savedTemplates: [FrameTemplate]) -> [QuickImportPresetItem] {
-        var result: [QuickImportPresetItem] = [
-            .original
-        ]
-        for template in savedTemplates {
-            result.append(.fromTemplate(template))
-        }
-        return result
+        savedTemplates.map { .fromTemplate($0) }
     }
 
     public static func == (lhs: QuickImportPresetItem, rhs: QuickImportPresetItem) -> Bool {

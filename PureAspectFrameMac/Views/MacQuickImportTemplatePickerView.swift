@@ -150,6 +150,10 @@ public struct MacQuickImportTemplatePickerView: View {
                     Text("已選取：\(sel.name)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } else {
+                    Text("尚未建立任何畫布模板")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 
                 Spacer()
@@ -157,12 +161,21 @@ public struct MacQuickImportTemplatePickerView: View {
                 CapsuleActionButton("選擇相片並預覽...", systemImage: "photo.on.rectangle.angled", style: .prominent, height: 34) {
                     confirmSelection()
                 }
+                .disabled(currentSelection == nil)
+                .opacity(currentSelection == nil ? 0.45 : 1.0)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
         .frame(minWidth: 520, idealWidth: 560, minHeight: 440, idealHeight: 500)
+        .onChange(of: availablePresets.count) { _, newCount in
+            if newCount == 0 {
+                selectedIndex = 0
+            } else if selectedIndex >= newCount {
+                selectedIndex = max(0, newCount - 1)
+            }
+        }
         .onKeyPress(.upArrow) {
             moveSelection(delta: -1)
             return .handled

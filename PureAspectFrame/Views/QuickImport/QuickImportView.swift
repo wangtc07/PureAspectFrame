@@ -14,7 +14,7 @@ public struct QuickImportView: View {
     
     @Query private var savedTemplates: [FrameTemplate]
     
-    // 預設選擇：初始為「原圖 (無預設)」，秒開無延遲
+    // 預設選擇：進入畫面時自動套用第一個可用模板
     @State private var selectedPresetItem: QuickImportPresetItem = .original
     private var initialPreset: QuickImportPresetItem? = nil
 
@@ -184,9 +184,21 @@ public struct QuickImportView: View {
         stageZoomScale > 1.02 || stageZoomScale < 0.98 || stageZoomOffset != .zero
     }
     
-    /// 可用預設項目清單（首項為原圖，次項為預設 4:5，後續為使用者自訂模板）
+    /// 可用預設項目清單（依序為已儲存之內建與使用者自訂模板，不含原圖）
     private var availablePresets: [QuickImportPresetItem] {
         QuickImportPresetItem.availablePresets(savedTemplates: savedTemplates)
+    }
+
+    /// 解析快速導入/導出啟動時應套用的模板（未指定時預設選取清單第一項，無模板時退回預設 4:5 白邊）
+    @MainActor
+    public static func resolvedInitialPreset(
+        initialPreset: QuickImportPresetItem?,
+        availablePresets: [QuickImportPresetItem]
+    ) -> QuickImportPresetItem {
+        if let initial = initialPreset, !initial.isOriginal {
+            return initial
+        }
+        return availablePresets.first ?? .defaultPreset()
     }
     
     public var body: some View {
@@ -302,10 +314,21 @@ public struct QuickImportView: View {
                 ShareActivityView(activityItems: exportItems)
             }
             .onAppear {
-                if let initial = initialPreset, initial != .original {
-                    selectPreset(initial)
-                } else if previewImages.isEmpty {
-                    renderCurrentPreview()
+                let resolved = Self.resolvedInitialPreset(
+                    initialPreset: initialPreset,
+                    availablePresets: availablePresets
+                )
+                if selectedPresetItem.id != resolved.id || previewImages.isEmpty {
+                    selectPreset(resolved)
+                }
+            }
+            .onChange(of: availablePresets.map(\.id)) { _, _ in
+                if selectedPresetItem.isOriginal || (!availablePresets.isEmpty && !availablePresets.contains(where: { $0.id == selectedPresetItem.id })) {
+                    let resolved = Self.resolvedInitialPreset(
+                        initialPreset: initialPreset,
+                        availablePresets: availablePresets
+                    )
+                    selectPreset(resolved)
                 }
             }
             .task(id: templateTaskID) {
