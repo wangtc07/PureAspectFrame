@@ -149,4 +149,185 @@ extension View {
         modifier(MacGrabCursorModifier(isGrabbable: isGrabbable, isDragging: isDragging))
     }
 }
+
+/// 監聽焦點中的輸入框：支援點旁邊／按 Enter 完成並結束輸入、按 Esc 取消、按 ↑/↓ 與 Shift+↑/↓ 調整數值（保留中文輸入法選字）。
+@MainActor
+final class MacTextFieldMonitorHolder {
+    weak var anchorView: NSView?
+    var isFocused: Bool = false
+    var onArrowStep: ((Int, Bool) -> Void)?
+    var onEnter: () -> Void = {}
+    var onEscape: () -> Void = {}
+    var onOutsideClick: () -> Void = {}
+    private var monitor: Any?
+
+    func setFocused(_ focused: Bool) {
+        isFocused = focused
+        if focused {
+            installIfNeeded()
+        } else {
+            remove()
+        }
+    }
+
+    func resignFirstResponderIfNeeded(requireAnchorMatch: Bool = true) {
+        let targetWindow = anchorView?.window ?? NSApp.keyWindow
+        guard let window = targetWindow,
+              let responderView = window.firstResponder as? NSTextView else {
+            return
+        }
+        if requireAnchorMatch, let anchorView, anchorView.window === window {
+            let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
+            let visible = responderView.visibleRect
+            let responderInWindow = visible.isEmpty
+                ? responderView.convert(responderView.bounds, to: nil)
+                : responderView.convert(visible, to: nil)
+            if !anchorInWindow.insetBy(dx: -2, dy: -2).intersects(responderInWindow) {
+                return
+            }
+        }
+        window.makeFirstResponder(nil)
+    }
+
+    func installIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self else { return event }
+            return MainActor.assumeIsolated { self.handle(event) }
+        }
+    }
+
+    func remove() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard isFocused, let anchorView, let window = anchorView.window, event.window === window else {
+            return event
+        }
+
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            if anchorView.bounds.width > 0, anchorView.bounds.height > 0 {
+                let local = anchorView.convert(event.locationInWindow, from: nil)
+                if anchorView.bounds.contains(local) {
+                    return event
+                }
+            }
+            onOutsideClick()
+            return event
+        case .keyDown:
+            if let fieldEditor = window.firstResponder as? NSTextView, fieldEditor.hasMarkedText() {
+                return event
+            }
+            switch event.keyCode {
+            case 126: // ↑
+                if let onArrowStep {
+                    onArrowStep(1, event.modifierFlags.contains(.shift))
+                    return nil
+                }
+                return event
+            case 125: // ↓
+                if let onArrowStep {
+                    onArrowStep(-1, event.modifierFlags.contains(.shift))
+                    return nil
+                }
+                return event
+            case 36, 76: // Return / Keypad Enter
+                onEnter()
+                return nil
+            case 53: // Escape
+                onEscape()
+                return nil
+            default:
+                return event
+            }
+        default:
+            return event
+        }
+    }
+}
+
+private struct MacTextFieldMonitorAnchorRepresentable: NSViewRepresentable {
+    var holder: MacTextFieldMonitorHolder
+
+    func makeNSView(context: Context) -> AnchorNSView {
+        let view = AnchorNSView()
+        holder.anchorView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorNSView, context: Context) {
+        holder.anchorView = nsView
+    }
+
+    final class AnchorNSView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+struct MacTextFieldInteractionModifier: ViewModifier {
+    var isFocused: Bool
+    var onArrowStep: ((Int, Bool) -> Void)?
+    var onEnter: () -> Void
+    var onEscape: () -> Void
+    var onOutsideClick: () -> Void
+    var resignToken: Int
+    @State private var holder = MacTextFieldMonitorHolder()
+
+    func body(content: Content) -> some View {
+        holder.onArrowStep = onArrowStep
+        holder.onEnter = {
+            onEnter()
+            holder.resignFirstResponderIfNeeded()
+        }
+        holder.onEscape = {
+            onEscape()
+            holder.resignFirstResponderIfNeeded()
+        }
+        holder.onOutsideClick = {
+            onOutsideClick()
+            holder.resignFirstResponderIfNeeded()
+        }
+
+        return content
+            .background {
+                MacTextFieldMonitorAnchorRepresentable(holder: holder)
+                    .allowsHitTesting(false)
+            }
+            .onAppear {
+                holder.setFocused(isFocused)
+            }
+            .onChange(of: isFocused) { _, focused in
+                holder.setFocused(focused)
+            }
+            .onChange(of: resignToken) { _, _ in
+                holder.resignFirstResponderIfNeeded()
+            }
+            .onDisappear {
+                holder.remove()
+            }
+    }
+}
+
+extension View {
+    func macTextFieldInteraction(
+        isFocused: Bool,
+        resignToken: Int = 0,
+        onArrowStep: ((Int, Bool) -> Void)? = nil,
+        onEnter: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
+        onOutsideClick: @escaping () -> Void
+    ) -> some View {
+        modifier(MacTextFieldInteractionModifier(
+            isFocused: isFocused,
+            onArrowStep: onArrowStep,
+            onEnter: onEnter,
+            onEscape: onEscape,
+            onOutsideClick: onOutsideClick,
+            resignToken: resignToken
+        ))
+    }
+}
 #endif

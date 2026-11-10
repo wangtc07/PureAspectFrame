@@ -576,7 +576,7 @@ public struct MacEditorInspectorView: View {
                     label: "不透明度",
                     value: ring.opacity * 100,
                     range: 5...100,
-                    step: 5,
+                    step: 1,
                     valueText: "\(Int((ring.opacity * 100).rounded()))%"
                 ) { newVal in
                     performContinuousEdit { snapshot in
@@ -859,8 +859,8 @@ public struct MacEditorInspectorView: View {
             }
 
             HStack(spacing: 6) {
-                TextField(
-                    "鏡頭名稱",
+                MacFocusableTextField(
+                    placeholder: "鏡頭名稱",
                     text: Binding(
                         get: { override?.lensName ?? "" },
                         set: { name in
@@ -875,25 +875,22 @@ public struct MacEditorInspectorView: View {
                         }
                     )
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
 
-                TextField(
-                    "mm",
-                    value: Binding(
-                        get: { override?.focalLengthMillimeters ?? 50.0 },
-                        set: { val in
-                            performImmediateEdit { snapshot in
-                                let name = snapshot.document.lensOverride?.lensName ?? "Manual Lens"
-                                snapshot.document.lensOverride = LensOverride(lensName: name, focalLengthMillimeters: val)
-                            }
+                MacNumericValueField(
+                    valueText: "\(Int((override?.focalLengthMillimeters ?? 50.0).rounded())) mm",
+                    range: 1...2000,
+                    step: 1,
+                    fieldWidth: 66,
+                    onLiveChange: { val in
+                        performContinuousEdit { snapshot in
+                            let name = snapshot.document.lensOverride?.lensName ?? "Manual Lens"
+                            snapshot.document.lensOverride = LensOverride(lensName: name, focalLengthMillimeters: val)
                         }
-                    ),
-                    format: .number
+                    },
+                    onEndEditing: {
+                        session.commit()
+                    }
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12).monospacedDigit())
-                .frame(width: 58)
             }
 
             // 個性簽名文字與透明 PNG
@@ -902,8 +899,8 @@ public struct MacEditorInspectorView: View {
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
-                TextField(
-                    "輸入簽名文字",
+                MacFocusableTextField(
+                    placeholder: "輸入簽名文字",
                     text: Binding(
                         get: { session.displayedDocument.signatureText },
                         set: { txt in
@@ -911,8 +908,6 @@ public struct MacEditorInspectorView: View {
                         }
                     )
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
 
                 if session.displayedDocument.signatureImagePNG != nil {
                     headerIconButton(icon: "xmark", isDestructive: true, help: "移除簽名圖片") {
@@ -1054,7 +1049,7 @@ public struct MacEditorInspectorView: View {
                         label: "輸出寬度 (高 \(Int(linked.height)))",
                         value: Double(width),
                         range: 64...4096,
-                        step: 16,
+                        step: 1,
                         valueText: "\(width)"
                     ) { newVal in
                         updateOutput { $0.size = .custom(width: max(64, Int(newVal.rounded()))) }
@@ -1162,12 +1157,13 @@ public struct MacEditorInspectorView: View {
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 6) {
-                    TextField("輸入模板名稱（選填）", text: $newTemplateName)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .onSubmit {
+                    MacFocusableTextField(
+                        placeholder: "輸入模板名稱（選填）",
+                        text: $newTemplateName,
+                        onSubmitAction: {
                             saveCurrentAsTemplate()
                         }
+                    )
 
                     matteActionButton(title: "新增模板", icon: "plus") {
                         saveCurrentAsTemplate()
@@ -1187,12 +1183,16 @@ public struct MacEditorInspectorView: View {
                         ForEach(savedTemplates) { template in
                             HStack(spacing: 6) {
                                 if editingTemplateID == template.id {
-                                    TextField("模板名稱", text: $editingTemplateName)
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(.system(size: 12))
-                                        .onSubmit {
+                                    MacFocusableTextField(
+                                        placeholder: "模板名稱",
+                                        text: $editingTemplateName,
+                                        onSubmitAction: {
                                             commitTemplateRename(template)
+                                        },
+                                        onCancelAction: {
+                                            editingTemplateID = nil
                                         }
+                                    )
 
                                     RowIconActionButton(systemName: "checkmark", tint: .accentColor, size: 28, helpText: "確認名稱") {
                                         commitTemplateRename(template)
@@ -1359,7 +1359,7 @@ public struct MacEditorInspectorView: View {
         MacInspectorHeaderIconButton(icon: icon, isDestructive: isDestructive, help: help, action: action)
     }
 
-    /// 圖 3 樣式滑桿列：左標籤 + 中間滑桿 + 右側深灰霧面數值框
+    /// 圖 3 樣式滑桿列：左標籤 + 中間無級距純淨滑桿 + 右側深灰霧面數值框
     private func matteSliderRow(
         label: String,
         value: Double,
@@ -1379,12 +1379,17 @@ public struct MacEditorInspectorView: View {
             Slider(
                 value: Binding(
                     get: { min(range.upperBound, max(range.lowerBound, value)) },
-                    set: onChange
+                    set: { raw in
+                        onChange(NumericFieldInput.snap(raw, step: step, range: range))
+                    }
                 ),
-                in: range,
-                step: step
+                in: range
             ) { editing in
-                if !editing {
+                if editing {
+                    if let keyWindow = NSApp.keyWindow, keyWindow.firstResponder is NSTextView {
+                        keyWindow.makeFirstResponder(nil)
+                    }
+                } else {
                     onEnded?()
                 }
             }
@@ -1392,11 +1397,11 @@ public struct MacEditorInspectorView: View {
 
             MacNumericValueField(
                 valueText: valueText,
-                range: range
-            ) { typed in
-                onChange(typed)
-                onEnded?()
-            }
+                range: range,
+                step: step,
+                onLiveChange: onChange,
+                onEndEditing: onEnded
+            )
         }
     }
 
@@ -1772,32 +1777,64 @@ private struct MacColorSwatchButton: View {
 #endif
 
 
-/// 編輯選項右側的數值框：可直接點入輸入數字，Return 或離開欄位套用，超出範圍自動夾回。
+#if os(macOS)
+/// 編輯選項右側的數值框：
+/// - 點擊輸入數字，Enter 或點旁邊空白/其他元件立即套用並取消焦點，Esc 取消並還原。
+/// - 輸入中可直接拖曳滑桿（即時同步數值，結束後不回退為舊輸入文字）。
+/// - 輸入中按 ↑/↓ 依 step 調整數值，按 Shift+↑/↓ 依 10 倍調整。
 struct MacNumericValueField: View {
     var valueText: String
     var range: ClosedRange<Double>
-    var onCommit: (Double) -> Void
+    var step: Double = 1
+    var fieldWidth: CGFloat = 48
+    var onLiveChange: (Double) -> Void
+    var onEndEditing: (() -> Void)? = nil
 
-    @State private var text = ""
+    @State private var text: String
+    @State private var editState: MacNumericEditState
+    @State private var modifiedViaStep = false
+    @State private var resignToken = 0
     @FocusState private var isFocused: Bool
 
+    init(
+        valueText: String,
+        range: ClosedRange<Double>,
+        step: Double = 1,
+        fieldWidth: CGFloat = 48,
+        onLiveChange: @escaping (Double) -> Void,
+        onEndEditing: (() -> Void)? = nil
+    ) {
+        self.valueText = valueText
+        self.range = range
+        self.step = step
+        self.fieldWidth = fieldWidth
+        self.onLiveChange = onLiveChange
+        self.onEndEditing = onEndEditing
+        let initial = MacNumericEditState(initialValueText: valueText)
+        self._editState = State(initialValue: initial)
+        self._text = State(initialValue: initial.text)
+    }
+
     var body: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 2) {
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.trailing)
                 .font(.system(size: 11, design: .monospaced))
                 .focused($isFocused)
-                .onSubmit { commit() }
+                .onSubmit { commitAndEndEditing() }
             let suffix = NumericFieldInput.suffix(of: valueText)
             if !suffix.isEmpty {
                 Text(suffix)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .onTapGesture {
+                        isFocused = true
+                    }
             }
         }
         .foregroundStyle(.primary)
-        .frame(width: 48, height: 22)
+        .frame(width: fieldWidth, height: 22)
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -1810,19 +1847,148 @@ struct MacNumericValueField: View {
                     lineWidth: isFocused ? 1 : 0.5
                 )
         )
-        .onAppear { text = NumericFieldInput.numberPart(of: valueText) }
+        .macTextFieldInteraction(
+            isFocused: isFocused,
+            resignToken: resignToken,
+            onArrowStep: { direction, isShift in
+                applyArrowStep(direction: direction, shiftPressed: isShift)
+            },
+            onEnter: {
+                commitAndEndEditing()
+            },
+            onEscape: {
+                cancelAndEndEditing()
+            },
+            onOutsideClick: {
+                flushPendingEdits()
+                isFocused = false
+            }
+        )
+        .onAppear {
+            syncFromModel(valueText)
+        }
+        .onChange(of: text) { _, newValue in
+            if newValue != editState.text {
+                editState.userEditedText(newValue)
+            }
+        }
         .onChange(of: valueText) { _, newValue in
-            if !isFocused { text = NumericFieldInput.numberPart(of: newValue) }
+            syncFromModel(newValue)
         }
         .onChange(of: isFocused) { _, focused in
-            if !focused { commit() }
+            if !focused {
+                finishFocusLoss()
+            }
         }
     }
 
-    private func commit() {
-        if let typed = NumericFieldInput.parse(text, range: range) {
-            onCommit(typed)
+    private func syncFromModel(_ newValue: String) {
+        editState.syncFromModel(newValue)
+        if text != editState.text {
+            text = editState.text
         }
-        text = NumericFieldInput.numberPart(of: valueText)
+    }
+
+    private func applyArrowStep(direction: Int, shiftPressed: Bool) {
+        let next = editState.applyArrowStep(
+            direction: direction,
+            shiftPressed: shiftPressed,
+            step: step,
+            range: range,
+            fallbackValueText: valueText
+        )
+        text = editState.text
+        modifiedViaStep = true
+        onLiveChange(next)
+    }
+
+    private func commitAndEndEditing() {
+        flushPendingEdits()
+        endFocus()
+    }
+
+    private func cancelAndEndEditing() {
+        editState.cancelTypedEdit(modelValueText: valueText)
+        text = editState.text
+        if modifiedViaStep {
+            modifiedViaStep = false
+            onEndEditing?()
+        }
+        endFocus()
+    }
+
+    private func finishFocusLoss() {
+        flushPendingEdits()
+    }
+
+    private func flushPendingEdits() {
+        if editState.hasPendingTypedEdit {
+            if let typed = editState.commitTypedValue(range: range) {
+                let formatted = NumericFieldInput.format(typed, step: step)
+                editState.text = formatted
+                text = formatted
+                modifiedViaStep = false
+                onLiveChange(typed)
+                onEndEditing?()
+            } else {
+                editState.cancelTypedEdit(modelValueText: valueText)
+                text = editState.text
+                if modifiedViaStep {
+                    modifiedViaStep = false
+                    onEndEditing?()
+                }
+            }
+        } else if modifiedViaStep {
+            modifiedViaStep = false
+            onEndEditing?()
+        }
+    }
+
+    private func endFocus() {
+        isFocused = false
+        resignToken += 1
     }
 }
+
+/// 檢視器一般文字欄位：按 Enter 或點擊旁邊時自動結束焦點，按 Esc 取消輸入狀態。
+private struct MacFocusableTextField: View {
+    var placeholder: String
+    @Binding var text: String
+    var onSubmitAction: (() -> Void)? = nil
+    var onCancelAction: (() -> Void)? = nil
+
+    @State private var resignToken = 0
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12))
+            .focused($isFocused)
+            .onSubmit {
+                onSubmitAction?()
+                endFocus()
+            }
+            .macTextFieldInteraction(
+                isFocused: isFocused,
+                resignToken: resignToken,
+                onEnter: {
+                    onSubmitAction?()
+                    endFocus()
+                },
+                onEscape: {
+                    onCancelAction?()
+                    endFocus()
+                },
+                onOutsideClick: {
+                    isFocused = false
+                }
+            )
+    }
+
+    private func endFocus() {
+        isFocused = false
+        resignToken += 1
+    }
+}
+#endif

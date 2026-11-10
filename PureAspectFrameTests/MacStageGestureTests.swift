@@ -99,6 +99,68 @@ struct MacStageGestureTests {
         #expect(NumericFieldInput.suffix(of: "1080") == "")
     }
 
+    @Test func testNumericFieldSnappingFormattingAndArrowStepping() {
+        // 連續滑桿數值對齊至指定步進並夾限
+        #expect(NumericFieldInput.snap(84.4, step: 1, range: 0...100) == 84)
+        #expect(NumericFieldInput.snap(84.6, step: 1, range: 0...100) == 85)
+        #expect(NumericFieldInput.snap(5.24, step: 0.5, range: 0...30) == 5.0)
+        #expect(NumericFieldInput.snap(5.26, step: 0.5, range: 0...30) == 5.5)
+        #expect(NumericFieldInput.snap(2.0, step: 1, range: 5...100) == 5.0)
+        #expect(NumericFieldInput.snap(150.0, step: 1, range: 0...100) == 100.0)
+
+        // 上下鍵微調與 Shift+上下 10 倍調整
+        #expect(NumericFieldInput.steppedValue(currentValue: 84, step: 1, direction: 1, shiftPressed: false, range: 0...100) == 85)
+        #expect(NumericFieldInput.steppedValue(currentValue: 84, step: 1, direction: -1, shiftPressed: false, range: 0...100) == 83)
+        #expect(NumericFieldInput.steppedValue(currentValue: 84, step: 1, direction: 1, shiftPressed: true, range: 0...100) == 94)
+        #expect(NumericFieldInput.steppedValue(currentValue: 84, step: 1, direction: -1, shiftPressed: true, range: 0...100) == 74)
+        #expect(NumericFieldInput.steppedValue(currentValue: 95, step: 1, direction: 1, shiftPressed: true, range: 0...100) == 100)
+        #expect(NumericFieldInput.steppedValue(currentValue: 8, step: 1, direction: -1, shiftPressed: true, range: 5...100) == 5)
+
+        // 半百分比步進（0.5% -> Shift 5.0%）
+        #expect(NumericFieldInput.steppedValue(currentValue: 5.0, step: 0.5, direction: 1, shiftPressed: false, range: 0...30) == 5.5)
+        #expect(NumericFieldInput.steppedValue(currentValue: 5.5, step: 0.5, direction: 1, shiftPressed: true, range: 0...30) == 10.5)
+        #expect(NumericFieldInput.format(5.0, step: 0.5) == "5")
+        #expect(NumericFieldInput.format(5.5, step: 0.5) == "5.5")
+        #expect(NumericFieldInput.format(85.0, step: 1) == "85")
+    }
+
+    @Test func testMacNumericEditStateAllowsSliderDragSyncWhileFocusedAndDoesNotRevert() {
+        var state = MacNumericEditState(initialValueText: "95%")
+        #expect(state.text == "95")
+        #expect(!state.hasPendingTypedEdit)
+
+        // 1. 輸入框中手動輸入數字後，按 Enter / 點旁邊會確定提交
+        state.userEditedText("60")
+        #expect(state.hasPendingTypedEdit)
+        #expect(state.commitTypedValue(range: 0...100) == 60)
+        #expect(!state.hasPendingTypedEdit)
+
+        // 2. 輸入框仍在輸入狀態（或有未確認文字）時拖拉拉桿：必須即時反應新數值，且之後確認不得回退為舊輸入值
+        state.userEditedText("88")
+        #expect(state.hasPendingTypedEdit)
+        state.syncFromModel("42%")
+        #expect(state.text == "42")
+        #expect(!state.hasPendingTypedEdit)
+        #expect(state.commitTypedValue(range: 0...100) == nil)
+
+        // 3. 上下與 Shift+上下從目前顯示或輸入中的數值累加，並立即更新文字與提交
+        state.userEditedText("40")
+        let steppedUp = state.applyArrowStep(direction: 1, shiftPressed: false, step: 1, range: 0...100, fallbackValueText: "42%")
+        #expect(steppedUp == 41)
+        #expect(state.text == "41")
+        #expect(!state.hasPendingTypedEdit)
+
+        let steppedShift = state.applyArrowStep(direction: -1, shiftPressed: true, step: 1, range: 0...100, fallbackValueText: "41%")
+        #expect(steppedShift == 31)
+        #expect(state.text == "31")
+
+        // 4. Esc 取消未提交文字時還原為目前數值
+        state.userEditedText("999")
+        state.cancelTypedEdit(modelValueText: "31%")
+        #expect(state.text == "31")
+        #expect(!state.hasPendingTypedEdit)
+    }
+
     // MARK: - 膠片噪點：調整強度／大小必須真的改變成品
     @Test func testFilmGrainSettingsChangeOutputPixels() throws {
         let photo = DemoImageProvider.makeDemoImage(width: 240, height: 180)

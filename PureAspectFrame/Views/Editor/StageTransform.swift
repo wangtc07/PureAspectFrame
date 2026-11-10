@@ -94,9 +94,44 @@ enum NumericFieldInput {
     private static let numberCharacters = Set("0123456789.-")
 
     static func parse(_ text: String, range: ClosedRange<Double>) -> Double? {
-        let digits = String(text.filter { numberCharacters.contains($0) })
+        let normalized = text.replacingOccurrences(of: ",", with: ".")
+        let digits = String(normalized.filter { numberCharacters.contains($0) })
         guard !digits.isEmpty, let value = Double(digits) else { return nil }
         return min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    static func snap(_ value: Double, step: Double, range: ClosedRange<Double>) -> Double {
+        let clamped = min(range.upperBound, max(range.lowerBound, value))
+        guard step > 0 else { return clamped }
+        let stepped = (clamped / step).rounded() * step
+        let stabilized = cleanFloat(stepped, step: step)
+        return min(range.upperBound, max(range.lowerBound, stabilized))
+    }
+
+    static func steppedValue(
+        currentValue: Double,
+        step: Double,
+        direction: Int,
+        shiftPressed: Bool,
+        range: ClosedRange<Double>
+    ) -> Double {
+        let safeStep = step > 0 ? step : 1
+        let multiplier = shiftPressed ? 10.0 : 1.0
+        let delta = Double(direction >= 0 ? 1 : -1) * safeStep * multiplier
+        let next = currentValue + delta
+        let clamped = min(range.upperBound, max(range.lowerBound, next))
+        return cleanFloat(clamped, step: safeStep)
+    }
+
+    static func format(_ value: Double, step: Double) -> String {
+        if step < 1 {
+            let halfRounded = (value * 10).rounded() / 10
+            if abs(halfRounded - halfRounded.rounded()) < 0.001 {
+                return "\(Int(halfRounded.rounded()))"
+            }
+            return String(format: "%.1f", halfRounded)
+        }
+        return "\(Int(value.rounded()))"
     }
 
     static func numberPart(of valueText: String) -> String {
@@ -106,6 +141,66 @@ enum NumericFieldInput {
     static func suffix(of valueText: String) -> String {
         String(valueText.filter { !numberCharacters.contains($0) })
             .trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func cleanFloat(_ value: Double, step: Double) -> Double {
+        if step >= 1, step.truncatingRemainder(dividingBy: 1) == 0 {
+            return value.rounded()
+        }
+        return (value * 1000).rounded() / 1000
+    }
+}
+
+/// 數值輸入框編輯狀態機：確保點開輸入框時可同時拖曳拉桿並即時同步，且結束時不會倒退為舊文字。
+struct MacNumericEditState: Equatable {
+    var text: String
+    var hasPendingTypedEdit: Bool = false
+
+    init(initialValueText: String) {
+        self.text = NumericFieldInput.numberPart(of: initialValueText)
+    }
+
+    mutating func userEditedText(_ newText: String) {
+        text = newText
+        hasPendingTypedEdit = true
+    }
+
+    mutating func syncFromModel(_ valueText: String) {
+        text = NumericFieldInput.numberPart(of: valueText)
+        hasPendingTypedEdit = false
+    }
+
+    mutating func commitTypedValue(range: ClosedRange<Double>) -> Double? {
+        guard hasPendingTypedEdit else { return nil }
+        hasPendingTypedEdit = false
+        return NumericFieldInput.parse(text, range: range)
+    }
+
+    mutating func cancelTypedEdit(modelValueText: String) {
+        text = NumericFieldInput.numberPart(of: modelValueText)
+        hasPendingTypedEdit = false
+    }
+
+    mutating func applyArrowStep(
+        direction: Int,
+        shiftPressed: Bool,
+        step: Double,
+        range: ClosedRange<Double>,
+        fallbackValueText: String
+    ) -> Double {
+        let base = NumericFieldInput.parse(text, range: range)
+            ?? NumericFieldInput.parse(fallbackValueText, range: range)
+            ?? range.lowerBound
+        let next = NumericFieldInput.steppedValue(
+            currentValue: base,
+            step: step,
+            direction: direction,
+            shiftPressed: shiftPressed,
+            range: range
+        )
+        text = NumericFieldInput.format(next, step: step)
+        hasPendingTypedEdit = false
+        return next
     }
 }
 

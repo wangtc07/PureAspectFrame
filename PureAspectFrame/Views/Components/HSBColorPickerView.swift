@@ -19,6 +19,9 @@ public struct HSBColorPickerView: View {
     @State private var blue: Double = 0.0
     @State private var hexInput: String = "FFFFFF"
     @FocusState private var isHexFocused: Bool
+    #if os(macOS)
+    @State private var hexResignToken: Int = 0
+    #endif
     
     public init(
         hue: Binding<Double>,
@@ -137,6 +140,26 @@ public struct HSBColorPickerView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(Color.white.opacity(0.35), lineWidth: 1)
                     )
+                    #if os(macOS)
+                    .macTextFieldInteraction(
+                        isFocused: isHexFocused,
+                        resignToken: hexResignToken,
+                        onEnter: {
+                            commitHexInput()
+                            isHexFocused = false
+                            hexResignToken += 1
+                        },
+                        onEscape: {
+                            syncRGBFromHSB()
+                            isHexFocused = false
+                            hexResignToken += 1
+                        },
+                        onOutsideClick: {
+                            commitHexInput()
+                            isHexFocused = false
+                        }
+                    )
+                    #endif
                     .padding(10)
                 }
                 
@@ -527,6 +550,10 @@ public struct SliderDirectValueInput: View {
     
     @State private var text: String = ""
     @FocusState private var isFocused: Bool
+    #if os(macOS)
+    @State private var resignToken: Int = 0
+    @State private var lastValueSetByTyping: Double? = nil
+    #endif
     
     public init(
         value: Binding<Double>,
@@ -586,21 +613,85 @@ public struct SliderDirectValueInput: View {
                 Text(suffix)
                     .font(.caption2.bold())
                     .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .onTapGesture {
+                        isFocused = true
+                    }
+                    #endif
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .frame(width: 58, height: 30)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        #if os(macOS)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    isFocused ? Color.accentColor.opacity(0.8) : Color.clear,
+                    lineWidth: isFocused ? 1 : 0
+                )
+        )
+        .macTextFieldInteraction(
+            isFocused: isFocused,
+            resignToken: resignToken,
+            onArrowStep: { direction, shiftPressed in
+                stepValue(direction: direction, shiftPressed: shiftPressed)
+            },
+            onEnter: {
+                commitText()
+                isFocused = false
+                resignToken += 1
+            },
+            onEscape: {
+                updateTextFromValue()
+                isFocused = false
+                resignToken += 1
+            },
+            onOutsideClick: {
+                commitText()
+                isFocused = false
+            }
+        )
+        #endif
         .onAppear {
             updateTextFromValue()
         }
-        .onChange(of: value) { _, _ in
+        .onChange(of: value) { _, newValue in
+            #if os(macOS)
+            if let typedValue = lastValueSetByTyping, abs(newValue - typedValue) < 1e-6 {
+                lastValueSetByTyping = nil
+                return
+            }
+            lastValueSetByTyping = nil
+            updateTextFromValue()
+            #else
             if !isFocused {
                 updateTextFromValue()
             }
+            #endif
         }
     }
+
+    #if os(macOS)
+    private func stepValue(direction: Int, shiftPressed: Bool) {
+        let span = max(1e-6, range.upperBound - range.lowerBound)
+        let currentDisplay = NumericFieldInput.parse(text, range: range)
+            ?? (value * span + range.lowerBound).rounded()
+        let next = NumericFieldInput.steppedValue(
+            currentValue: currentDisplay,
+            step: 1,
+            direction: direction,
+            shiftPressed: shiftPressed,
+            range: range
+        )
+        let normalized = (next - range.lowerBound) / span
+        lastValueSetByTyping = abs(value - normalized) >= 1e-9 ? normalized : nil
+        value = normalized
+        text = NumericFieldInput.format(next, step: 1)
+        onCommit?()
+    }
+    #endif
     
     private func updateTextFromValue() {
         let displayVal = (value * (range.upperBound - range.lowerBound) + range.lowerBound).rounded()
@@ -615,7 +706,11 @@ public struct SliderDirectValueInput: View {
         }
         if let num = Double(filtered) {
             if num >= range.lowerBound && num <= range.upperBound {
-                value = (num - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let normalized = (num - range.lowerBound) / (range.upperBound - range.lowerBound)
+                #if os(macOS)
+                lastValueSetByTyping = abs(value - normalized) >= 1e-9 ? normalized : nil
+                #endif
+                value = normalized
                 onCommit?()
             }
         }
