@@ -204,6 +204,37 @@ struct MacNumericEditState: Equatable {
     }
 }
 
+/// macOS 右側工具軌與按鈕樣式常數（滿寬無縫隙、實心不透明底色、未選取按鈕與背景同色）。
+enum MacToolStripStyle {
+    static let stripWidth: CGFloat = 48
+    static let buttonSize: CGFloat = 36
+    static let usesTranslucentBackground = false
+    static let backgroundOpacity: Double = 1.0
+    static let unselectedButtonBackgroundOpacity: Double = 0
+    static let unselectedButtonStrokeOpacity: Double = 0
+    static let hoveredButtonBackgroundOpacity: Double = 0.10
+    static let hoveredButtonStrokeOpacity: Double = 0.14
+    static let selectedButtonBackgroundOpacity: Double = 0.16
+    static let selectedHoveredButtonBackgroundOpacity: Double = 0.24
+    static let selectedButtonStrokeOpacity: Double = 0.65
+    static let clipsCanvasPane = true
+    static let appliesBackgroundToFullStripWidth = true
+
+    static func buttonBackgroundOpacity(isSelected: Bool, isHovered: Bool) -> Double {
+        if isSelected {
+            return isHovered ? selectedHoveredButtonBackgroundOpacity : selectedButtonBackgroundOpacity
+        }
+        return isHovered ? hoveredButtonBackgroundOpacity : unselectedButtonBackgroundOpacity
+    }
+
+    static func buttonStrokeOpacity(isSelected: Bool, isHovered: Bool) -> Double {
+        if isSelected {
+            return selectedButtonStrokeOpacity
+        }
+        return isHovered ? hoveredButtonStrokeOpacity : unselectedButtonStrokeOpacity
+    }
+}
+
 extension EditSession {
     /// 多張一起編輯時切到上一張／下一張（到頭就停住，不循環）。
     func selectAdjacentPhoto(_ delta: Int) {

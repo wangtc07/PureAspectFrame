@@ -301,6 +301,7 @@ public struct EditorView: View {
                     .zIndex(2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
 
                 MacEditorInspectorView(
                     session: session,
@@ -309,6 +310,8 @@ public struct EditorView: View {
                     panelWidth: macInspectorWidth
                 )
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
             .onPreferenceChange(EditorBottomChromeHeightKey.self) { height in
                 guard abs(height - bottomChromeHeight) > 0.5 else { return }
                 var transaction = Transaction()

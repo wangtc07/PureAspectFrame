@@ -3,9 +3,18 @@ import SwiftData
 import PhotosUI
 
 #if os(macOS)
+private enum MacToolStripTool: Equatable {
+    case photo
+    case border
+    case info
+    case split
+    case output
+    case templates
+}
+
 /// macOS 桌面端專屬右側編輯工作台（Lightroom / Capture One 樣式）
 /// 嚴格遵循 `UIUX_SPEC.md` 第 6 節與 `.agents/AGENTS.md` 材質層級鐵律：
-/// - 最右側細長工具軌（48pt）：第一級玻璃材質（`.ultraThinMaterial`），無右上藍點，點選邊框/資訊可新增多個圖層。
+/// - 最右側細長工具軌（48pt）：實心不透明自適應背景（`Color(nsColor: .controlBackgroundColor)`），無右上藍點，未選取按鈕與背景同色（`Color.clear`），點選邊框/資訊可新增多個圖層。
 /// - 右側可展開檢視器面板（320pt）：第二級一般霧面材質（Standard Matte Surface），內部滑桿、數值框與分段按鈕全部採用純色霧面，嚴禁玻璃疊玻璃或雙層按鈕邊框。
 public struct MacEditorInspectorView: View {
     @Bindable var session: EditSession
@@ -17,6 +26,7 @@ public struct MacEditorInspectorView: View {
     @Query(sort: \FrameTemplate.createdAt, order: .reverse) private var savedTemplates: [FrameTemplate]
 
     @State private var expandedSections: Set<String> = ["photo"]
+    @State private var selectedStripTool: MacToolStripTool? = nil
     @State private var borderEdgeLinks: [BorderRing.ID: BorderEdgeLinks] = [:]
     @State private var activeColorPickerBorderID: BorderRing.ID?
     @State private var showingBackgroundColorPicker: Bool = false
@@ -49,15 +59,32 @@ public struct MacEditorInspectorView: View {
         HStack(spacing: 0) {
             if !isCollapsed {
                 inspectorAccordionPanel
-                    .frame(width: panelWidth)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             farRightToolStrip
-                .frame(width: 48)
+                .zIndex(1)
         }
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipped()
         .onAppear {
             syncInitialExpandedSections()
+        }
+        .onChange(of: isCollapsed) { _, collapsed in
+            if collapsed {
+                selectedStripTool = nil
+            }
+        }
+        .onChange(of: session.displayedDocument.layers) { _, layers in
+            if layers.borders.isEmpty && selectedStripTool == .border {
+                selectedStripTool = nil
+            }
+            if layers.infos.isEmpty && selectedStripTool == .info {
+                selectedStripTool = nil
+            }
+            if layers.split == nil && selectedStripTool == .split {
+                selectedStripTool = nil
+            }
         }
         .onChange(of: signaturePickerItem) { _, item in
             guard let item else { return }
@@ -65,13 +92,15 @@ public struct MacEditorInspectorView: View {
         }
     }
 
-    // MARK: - 1. 最右側細長工具軌（48pt・第一級 Liquid Glass・無右上藍點）
+    // MARK: - 1. 最右側細長工具軌（48pt・實心不透明底色・無縫隙・無右上藍點）
     private var farRightToolStrip: some View {
         VStack(spacing: 8) {
             toolStripButton(
                 icon: "crop",
-                tooltip: "照片與比例"
+                tooltip: "照片與比例",
+                isSelected: !isCollapsed && selectedStripTool == .photo
             ) {
+                selectedStripTool = .photo
                 ensurePanelOpen(expanding: "photo")
                 currentLevel = .basic
             }
@@ -83,36 +112,46 @@ public struct MacEditorInspectorView: View {
 
             toolStripButton(
                 icon: "square.inset.filled",
-                tooltip: "新增邊框層（可疊加多層）"
+                tooltip: "新增邊框層（可疊加多層）",
+                isSelected: !isCollapsed && selectedStripTool == .border
             ) {
+                selectedStripTool = .border
                 addBorderLayer()
             }
 
             toolStripButton(
                 icon: "info.circle",
-                tooltip: "新增資訊列（可加入多個位置）"
+                tooltip: "新增資訊列（可加入多個位置）",
+                isSelected: !isCollapsed && selectedStripTool == .info
             ) {
+                selectedStripTool = .info
                 addInfoLayer()
             }
 
             toolStripButton(
                 icon: "rectangle.split.2x1",
-                tooltip: "橫向左右切割"
+                tooltip: "橫向左右切割",
+                isSelected: !isCollapsed && selectedStripTool == .split
             ) {
+                selectedStripTool = .split
                 addOrFocusSplitLayer()
             }
 
             toolStripButton(
                 icon: "sparkles",
-                tooltip: "輸出尺寸與膠片顆粒"
+                tooltip: "輸出尺寸與膠片顆粒",
+                isSelected: !isCollapsed && selectedStripTool == .output
             ) {
+                selectedStripTool = .output
                 addOrFocusOutputSection()
             }
 
             toolStripButton(
                 icon: "square.grid.2x2",
-                tooltip: "畫布模板（新增／套用／修改名稱）"
+                tooltip: "畫布模板（新增／套用／修改名稱）",
+                isSelected: !isCollapsed && selectedStripTool == .templates
             ) {
+                selectedStripTool = .templates
                 ensurePanelOpen(expanding: "templates")
             }
 
@@ -120,7 +159,8 @@ public struct MacEditorInspectorView: View {
 
             toolStripButton(
                 icon: "sidebar.right",
-                tooltip: isCollapsed ? "展開工具面板" : "收合工具面板"
+                tooltip: isCollapsed ? "展開工具面板" : "收合工具面板",
+                isSelected: false
             ) {
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                     isCollapsed.toggle()
@@ -128,8 +168,9 @@ public struct MacEditorInspectorView: View {
             }
         }
         .padding(.vertical, 12)
+        .frame(width: MacToolStripStyle.stripWidth)
         .frame(maxHeight: .infinity)
-        .background(.ultraThinMaterial)
+        .background(Color(nsColor: .controlBackgroundColor))
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(Color.primary.opacity(0.10))
@@ -140,9 +181,10 @@ public struct MacEditorInspectorView: View {
     private func toolStripButton(
         icon: String,
         tooltip: String,
+        isSelected: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        MacToolStripHoverButton(icon: icon, tooltip: tooltip, action: action)
+        MacToolStripHoverButton(icon: icon, tooltip: tooltip, isSelected: isSelected, action: action)
     }
 
     // MARK: - 2. 右側主編輯面板（320pt・第二級一般霧面 Matte Surface）
@@ -207,6 +249,7 @@ public struct MacEditorInspectorView: View {
                 .padding(.bottom, 24)
             }
         }
+        .frame(width: panelWidth)
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(alignment: .leading) {
@@ -1294,6 +1337,7 @@ public struct MacEditorInspectorView: View {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         if isExpanded {
                             expandedSections.remove(key)
+                            clearToolStripSelectionIfCollapsed(sectionKey: key)
                         } else {
                             expandedSections.insert(key)
                         }
@@ -1456,6 +1500,25 @@ public struct MacEditorInspectorView: View {
         }
     }
 
+    private func clearToolStripSelectionIfCollapsed(sectionKey key: String) {
+        switch selectedStripTool {
+        case .photo where key == "photo":
+            selectedStripTool = nil
+        case .border where key.hasPrefix("border-") && session.displayedDocument.layers.borders.allSatisfy { !expandedSections.contains("border-\($0.id)") }:
+            selectedStripTool = nil
+        case .info where key.hasPrefix("info-") && session.displayedDocument.layers.infos.keys.allSatisfy { !expandedSections.contains("info-\($0.rawValue)") }:
+            selectedStripTool = nil
+        case .split where key == "split":
+            selectedStripTool = nil
+        case .output where key == "output":
+            selectedStripTool = nil
+        case .templates where key == "templates":
+            selectedStripTool = nil
+        default:
+            break
+        }
+    }
+
     /// 點擊最右側「邊框」圖示：支援新增多層邊框（#1, #2, #3...）並自動展開
     private func addBorderLayer() {
         var addedID: BorderRing.ID?
@@ -1614,22 +1677,34 @@ public struct MacEditorInspectorView: View {
 private struct MacToolStripHoverButton: View {
     let icon: String
     let tooltip: String
+    var isSelected: Bool = false
     let action: () -> Void
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let backgroundOpacity = MacToolStripStyle.buttonBackgroundOpacity(isSelected: isSelected, isHovered: isHovered)
+        let strokeOpacity = MacToolStripStyle.buttonStrokeOpacity(isSelected: isSelected, isHovered: isHovered)
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.85))
-                .frame(width: 36, height: 36)
+                .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.accentColor : (isHovered ? Color.primary : Color.primary.opacity(0.85)))
+                .frame(width: MacToolStripStyle.buttonSize, height: MacToolStripStyle.buttonSize)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.14 : 0.06))
+                        .fill(
+                            backgroundOpacity > 0
+                                ? (isSelected ? Color.accentColor.opacity(backgroundOpacity) : Color.primary.opacity(backgroundOpacity))
+                                : Color.clear
+                        )
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.0), lineWidth: 0.6)
+                        .strokeBorder(
+                            strokeOpacity > 0
+                                ? (isSelected ? Color.accentColor.opacity(strokeOpacity) : Color.primary.opacity(strokeOpacity))
+                                : Color.clear,
+                            lineWidth: isSelected ? 0.8 : 0.6
+                        )
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }

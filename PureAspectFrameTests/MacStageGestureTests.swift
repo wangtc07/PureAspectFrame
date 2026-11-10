@@ -177,4 +177,25 @@ struct MacStageGestureTests {
         #expect(bytes(weak) != bytes(strong))
         #expect(bytes(strong) != bytes(big))
     }
+
+    // MARK: - macOS 右側工具軌底色、按鈕未選擇配色與零縫隙佈局
+    @Test func testMacToolStripOpaqueStyleAndZeroGapLayout() {
+        #expect(MacToolStripStyle.stripWidth == 48)
+        #expect(MacToolStripStyle.buttonSize == 36)
+        #expect(MacToolStripStyle.usesTranslucentBackground == false)
+        #expect(MacToolStripStyle.unselectedButtonBackgroundOpacity == 0)
+        #expect(MacToolStripStyle.unselectedButtonStrokeOpacity == 0)
+        #expect(MacToolStripStyle.hoveredButtonBackgroundOpacity > 0)
+        #expect(MacToolStripStyle.selectedButtonBackgroundOpacity > 0)
+        #expect(MacToolStripStyle.clipsCanvasPane == true)
+        #expect(MacToolStripStyle.appliesBackgroundToFullStripWidth == true)
+        #expect(MacToolStripStyle.backgroundOpacity == 1.0)
+        // 未選取且未懸停時，按鈕底色與邊框完全透明（直接等同工具軌底色）
+        #expect(MacToolStripStyle.buttonBackgroundOpacity(isSelected: false, isHovered: false) == 0)
+        #expect(MacToolStripStyle.buttonStrokeOpacity(isSelected: false, isHovered: false) == 0)
+        // 懸停或選取時才有明確視覺回饋
+        #expect(MacToolStripStyle.buttonBackgroundOpacity(isSelected: false, isHovered: true) > 0)
+        #expect(MacToolStripStyle.buttonBackgroundOpacity(isSelected: true, isHovered: false) > 0)
+        #expect(MacToolStripStyle.buttonStrokeOpacity(isSelected: true, isHovered: false) > 0)
+    }
 }
