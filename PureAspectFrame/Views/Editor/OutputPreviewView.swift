@@ -133,10 +133,27 @@ struct OutputPreviewView: View {
     @Binding var showsCalculatingVeil: Bool
     @Environment(\.displayScale) private var displayScale
     @State private var images: [CGImage] = []
-    @State private var scale: CGFloat = 1
-    @State private var baseScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var baseOffset: CGSize = .zero
+    /// 與畫布舞台共用時（macOS）切換成品預覽不會重置位置與縮放；沒有傳入就用自己的。
+    var sharedTransform: StageTransform?
+    @State private var ownTransform = StageTransform()
+    @State private var isRenderingQuietly = false
+    private var transform: StageTransform { sharedTransform ?? ownTransform }
+    private var scale: CGFloat {
+        get { transform.scale }
+        nonmutating set { transform.scale = newValue }
+    }
+    private var baseScale: CGFloat {
+        get { transform.baseScale }
+        nonmutating set { transform.baseScale = newValue }
+    }
+    private var offset: CGSize {
+        get { transform.offset }
+        nonmutating set { transform.offset = newValue }
+    }
+    private var baseOffset: CGSize {
+        get { transform.baseOffset }
+        nonmutating set { transform.baseOffset = newValue }
+    }
     /// 這次拖移開始時的位置。放大結束時不改它，避免兩指一起動把畫面拉回原點。
     @State private var dragOrigin: CGSize?
     @State private var renderTask: Task<Void, Never>?
@@ -220,7 +237,83 @@ struct OutputPreviewView: View {
                 .allowsHitTesting(false)
         }
         .frame(width: container.width, height: container.height)
+        #if os(macOS)
+        .background(
+            MacTrackpadGestureMonitor(
+                isZoomed: { transform.isZoomed },
+                onPan: { delta in
+                    let settled = OutputPreviewLayout.clampedOffset(
+                        proposed: CGSize(
+                            width: offset.width + delta.width,
+                            height: offset.height + delta.height
+                        ),
+                        scale: scale,
+                        fitted: fitted,
+                        viewport: viewport
+                    )
+                    offset = settled
+                    baseOffset = settled
+                },
+                onSwipe: { direction in
+                    session.selectAdjacentPhoto(direction == .previous ? -1 : 1)
+                },
+                onSmartZoom: { anchor in
+                    smartZoom(
+                        anchor: anchor,
+                        actualScale: actualScale,
+                        maxScale: maxScale,
+                        fitted: fitted,
+                        viewport: viewport
+                    )
+                }
+            )
+        )
+        .macGrabCursor(isGrabbable: transform.isZoomed, isDragging: dragOrigin != nil)
+        .overlay(alignment: .topTrailing) {
+            if isRenderingQuietly {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(8)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
+
+    #if os(macOS)
+    private func smartZoom(
+        anchor: CGSize,
+        actualScale: CGFloat,
+        maxScale: CGFloat,
+        fitted: CGSize,
+        viewport: CGSize
+    ) {
+        let target = min(maxScale, StageTransform.smartZoomTarget(current: scale, actual: actualScale))
+        let proposed = target <= 1.0001
+            ? CGSize.zero
+            : StageTransform.offsetKeepingAnchor(
+                anchor: anchor,
+                oldScale: scale,
+                newScale: target,
+                offset: offset
+            )
+        let settled = OutputPreviewLayout.clampedOffset(
+            proposed: proposed,
+            scale: target,
+            fitted: fitted,
+            viewport: viewport
+        )
+        withAnimation(.easeOut(duration: 0.2)) {
+            scale = target
+            baseScale = target
+            offset = settled
+            baseOffset = settled
+        }
+        dragOrigin = nil
+    }
+    #endif
 
     private func transformGesture(maxScale: CGFloat, fitted: CGSize, viewport: CGSize) -> some Gesture {
         SimultaneousGesture(
@@ -254,6 +347,7 @@ struct OutputPreviewView: View {
                 .onChanged { value in
                     if dragOrigin == nil {
                         dragOrigin = baseOffset
+                        transform.isPanning = true
                     }
                     offset = OutputPreviewLayout.liveOffset(
                         base: dragOrigin ?? baseOffset,
@@ -274,6 +368,7 @@ struct OutputPreviewView: View {
                     offset = settled
                     baseOffset = settled
                     dragOrigin = nil
+                    transform.isPanning = false
                 }
         )
     }
@@ -331,10 +426,18 @@ struct OutputPreviewView: View {
             crop: crop,
             exif: exif
         )
+        #if os(macOS)
+        // macOS：不蓋霧玻璃、不整面變暗；舊成品留在畫面上，算好再無縫換新，右上角只放小轉圈。
+        showsCalculatingVeil = false
+        isRenderingQuietly = !unchanged && !images.isEmpty
+        let debounce: UInt64 = 120_000_000
+        #else
         showsCalculatingVeil = !unchanged && !images.isEmpty
+        let debounce: UInt64 = 350_000_000
+        #endif
         renderTask = Task {
             if !unchanged {
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                try? await Task.sleep(nanoseconds: debounce)
             }
             guard !Task.isCancelled else { return }
             let slices = await Self.renderInBackground(
@@ -346,6 +449,9 @@ struct OutputPreviewView: View {
             guard !Task.isCancelled else { return }
             images = slices
             showsCalculatingVeil = false
+            #if os(macOS)
+            isRenderingQuietly = false
+            #endif
         }
     }
 

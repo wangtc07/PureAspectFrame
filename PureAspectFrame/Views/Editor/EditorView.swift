@@ -129,6 +129,8 @@ public struct EditorView: View {
 
     @State public var session: EditSession
     @State private var currentLevel: EditorBottomLevel = .basic
+    /// macOS：畫布舞台與成品預覽共用位置與縮放，開關成品預覽不會重置。
+    @State private var stageTransform = StageTransform()
     @State private var isBottomPanelCollapsed: Bool = false
 
     // 彈出式面板
@@ -238,7 +240,8 @@ public struct EditorView: View {
                                     OutputPreviewView(
                                         session: session,
                                         reservedBottom: bottomChromeHeight + bottomPadding,
-                                        showsCalculatingVeil: $outputIsCalculating
+                                        showsCalculatingVeil: $outputIsCalculating,
+                                        sharedTransform: stageTransform
                                     )
                                 } else {
                                     CanvasStageView(
@@ -247,6 +250,7 @@ public struct EditorView: View {
                                         isBottomPanelCollapsed: $isBottomPanelCollapsed,
                                         reservedBottom: bottomChromeHeight + bottomPadding,
                                         referenceLocked: false,
+                                        sharedTransform: stageTransform,
                                         onConfirmCropOption: {
                                             session.confirmOption()
                                             currentLevel = .basic

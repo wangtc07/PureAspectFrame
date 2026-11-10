@@ -16,10 +16,26 @@ public struct CanvasStageView: View {
     @State private var pinchStartCrop: CropTransform? = nil
 
     // 舞台整體縮放檢視 (支援雙指自畫框外縮小檢視整體)
-    @State private var stageZoomScale: CGFloat = 1.0
-    @State private var stageZoomOffset: CGSize = .zero
-    @State private var stageBaseScale: CGFloat = 1.0
-    @State private var stageBaseOffset: CGSize = .zero
+    /// 與成品預覽共用時（macOS）切換不會重置位置與縮放；沒有傳入就用自己的。
+    var sharedTransform: StageTransform?
+    @State private var ownTransform = StageTransform()
+    private var stageTransform: StageTransform { sharedTransform ?? ownTransform }
+    private var stageZoomScale: CGFloat {
+        get { stageTransform.scale }
+        nonmutating set { stageTransform.scale = newValue }
+    }
+    private var stageZoomOffset: CGSize {
+        get { stageTransform.offset }
+        nonmutating set { stageTransform.offset = newValue }
+    }
+    private var stageBaseScale: CGFloat {
+        get { stageTransform.baseScale }
+        nonmutating set { stageTransform.baseScale = newValue }
+    }
+    private var stageBaseOffset: CGSize {
+        get { stageTransform.baseOffset }
+        nonmutating set { stageTransform.baseOffset = newValue }
+    }
     /// 長按照片進入的臨時裁切；雙擊套用，點空白取消並還原。
     @State private var isQuickCropping = false
     @State private var quickCropCheckpoint: CropTransform?
@@ -127,6 +143,15 @@ public struct CanvasStageView: View {
         isQuickCropping || isOptionCropping
     }
 
+    /// macOS 可放大到 100% 檢視細節，iOS 維持原上限。
+    private static var stageMaximumScale: CGFloat {
+        #if os(macOS)
+        return 8.0
+        #else
+        return 3.0
+        #endif
+    }
+
     private var isStageZoomed: Bool {
         stageZoomScale > 1.05 || stageZoomScale < 0.95
     }
@@ -177,8 +202,10 @@ public struct CanvasStageView: View {
         isBottomPanelCollapsed: Binding<Bool>,
         reservedBottom: CGFloat = 0,
         referenceLocked: Bool = false,
+        sharedTransform: StageTransform? = nil,
         onConfirmCropOption: (() -> Void)? = nil
     ) {
+        self.sharedTransform = sharedTransform
         self.session = session
         self.currentLevel = currentLevel
         self._isBottomPanelCollapsed = isBottomPanelCollapsed
@@ -357,6 +384,37 @@ public struct CanvasStageView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                #if os(macOS)
+                .background(
+                    MacTrackpadGestureMonitor(
+                        isZoomed: { stageTransform.isZoomed },
+                        onPan: { delta in
+                            stageZoomOffset = CGSize(
+                                width: stageZoomOffset.width + delta.width,
+                                height: stageZoomOffset.height + delta.height
+                            )
+                            stageBaseOffset = stageZoomOffset
+                        },
+                        onSwipe: { direction in
+                            guard !isCropping else { return }
+                            session.selectAdjacentPhoto(direction == .previous ? -1 : 1)
+                        },
+                        onSmartZoom: { anchor in
+                            guard !isCropping else { return }
+                            smartZoomStage(
+                                anchor: anchor,
+                                actualScale: actualPhotoScale(scene: scene, visualFit: visualFit)
+                            )
+                        }
+                    )
+                )
+                #endif
+                #if os(macOS)
+                .macGrabCursor(
+                    isGrabbable: stageTransform.isZoomed && !isCropping,
+                    isDragging: stageTransform.isPanning
+                )
+                #endif
                 .onAppear {
                     captureReferenceIfNeeded(slotSize: geo.size, canvasSize: canvasSize)
                     if !hasSeenGestureTip {
@@ -450,6 +508,34 @@ public struct CanvasStageView: View {
         )
     }
 
+    #if os(macOS)
+    /// 照片 1:1 顯示（一顆檔案像素對一顆螢幕像素）所需的舞台縮放。
+    private func actualPhotoScale(scene: FrameScene, visualFit: CGFloat) -> CGFloat {
+        guard let photo = currentPhotoCGImage, scene.imageRect.width > 0, visualFit > 0 else { return 2 }
+        let backing = NSScreen.main?.backingScaleFactor ?? 2
+        let pointsAtFit = scene.imageRect.width * visualFit
+        return CGFloat(photo.width) / max(pointsAtFit, 1) / backing
+    }
+
+    private func smartZoomStage(anchor: CGSize, actualScale: CGFloat) {
+        let target = min(Self.stageMaximumScale, StageTransform.smartZoomTarget(current: stageZoomScale, actual: actualScale))
+        let offset = target <= 1.0001
+            ? CGSize.zero
+            : StageTransform.offsetKeepingAnchor(
+                anchor: anchor,
+                oldScale: stageZoomScale,
+                newScale: target,
+                offset: stageZoomOffset
+            )
+        withAnimation(.easeOut(duration: 0.2)) {
+            stageZoomScale = target
+            stageBaseScale = target
+            stageZoomOffset = offset
+            stageBaseOffset = offset
+        }
+    }
+    #endif
+
     private func resetStageZoom() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             stageZoomScale = 1.0
@@ -500,7 +586,7 @@ public struct CanvasStageView: View {
                 .onChanged { val in
                     guard !isCropping else { return }
                     let newScale = stageBaseScale * val
-                    stageZoomScale = max(0.4, min(3.0, newScale))
+                    stageZoomScale = max(0.4, min(Self.stageMaximumScale, newScale))
                 }
                 .onEnded { _ in
                     guard !isCropping else { return }
@@ -509,12 +595,14 @@ public struct CanvasStageView: View {
             DragGesture()
                 .onChanged { val in
                     guard isStageZoomed, !isCropping else { return }
+                    stageTransform.isPanning = true
                     stageZoomOffset = CGSize(
                         width: stageBaseOffset.width + val.translation.width,
                         height: stageBaseOffset.height + val.translation.height
                     )
                 }
                 .onEnded { _ in
+                    stageTransform.isPanning = false
                     guard isStageZoomed, !isCropping else { return }
                     stageBaseOffset = stageZoomOffset
                 }

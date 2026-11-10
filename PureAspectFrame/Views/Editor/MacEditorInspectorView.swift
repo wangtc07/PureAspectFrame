@@ -1390,19 +1390,13 @@ public struct MacEditorInspectorView: View {
             }
             .controlSize(.small)
 
-            Text(valueText)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.primary)
-                .frame(width: 48, height: 22, alignment: .trailing)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
-                )
+            MacNumericValueField(
+                valueText: valueText,
+                range: range
+            ) { typed in
+                onChange(typed)
+                onEnded?()
+            }
         }
     }
 
@@ -1776,3 +1770,59 @@ private struct MacColorSwatchButton: View {
     }
 }
 #endif
+
+
+/// 編輯選項右側的數值框：可直接點入輸入數字，Return 或離開欄位套用，超出範圍自動夾回。
+struct MacNumericValueField: View {
+    var valueText: String
+    var range: ClosedRange<Double>
+    var onCommit: (Double) -> Void
+
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 1) {
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+                .font(.system(size: 11, design: .monospaced))
+                .focused($isFocused)
+                .onSubmit { commit() }
+            let suffix = NumericFieldInput.suffix(of: valueText)
+            if !suffix.isEmpty {
+                Text(suffix)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: 48, height: 22)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.primary.opacity(isFocused ? 0.12 : 0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(
+                    isFocused ? Color.accentColor.opacity(0.8) : Color.primary.opacity(0.10),
+                    lineWidth: isFocused ? 1 : 0.5
+                )
+        )
+        .onAppear { text = NumericFieldInput.numberPart(of: valueText) }
+        .onChange(of: valueText) { _, newValue in
+            if !isFocused { text = NumericFieldInput.numberPart(of: newValue) }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { commit() }
+        }
+    }
+
+    private func commit() {
+        if let typed = NumericFieldInput.parse(text, range: range) {
+            onCommit(typed)
+        }
+        text = NumericFieldInput.numberPart(of: valueText)
+    }
+}
