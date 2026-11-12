@@ -20,7 +20,7 @@ public struct MacQuickImportTemplatePickerView: View {
     }
     
     private var availablePresets: [QuickImportPresetItem] {
-        QuickImportPresetItem.availablePresets(savedTemplates: savedTemplates)
+        QuickImportPresetItem.availablePresets(savedTemplates: FrameTemplateOrder.sorted(savedTemplates))
     }
     
     private var currentSelection: QuickImportPresetItem? {

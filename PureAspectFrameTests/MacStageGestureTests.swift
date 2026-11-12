@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
+import SwiftData
 @testable import PureAspectFrame
 
 @MainActor
@@ -197,5 +198,98 @@ struct MacStageGestureTests {
         #expect(MacToolStripStyle.buttonBackgroundOpacity(isSelected: false, isHovered: true) > 0)
         #expect(MacToolStripStyle.buttonBackgroundOpacity(isSelected: true, isHovered: false) > 0)
         #expect(MacToolStripStyle.buttonStrokeOpacity(isSelected: true, isHovered: false) > 0)
+    }
+
+    // MARK: - macOS 儲存的模板庫：自訂順序持久化與長按拖曳重排演算法
+    @Test func testFrameTemplateOrderPersistenceAndMigrationFallback() throws {
+        let schema = Schema([ManualLens.self, FrameTemplate.self, ArtworkRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+
+        let t1 = Date(timeIntervalSince1970: 1000)
+        let t2 = Date(timeIntervalSince1970: 2000)
+        let t3 = Date(timeIntervalSince1970: 3000)
+
+        let oldest = FrameTemplate(name: "舊模板 A", createdAt: t1)
+        let middle = FrameTemplate(name: "中模板 B", createdAt: t2)
+        let newest = FrameTemplate(name: "新模板 C", createdAt: t3)
+        context.insert(oldest)
+        context.insert(middle)
+        context.insert(newest)
+        try context.save()
+
+        // 1. 尚未自訂排序時（sortOrder == nil），預設仍依 createdAt 由新到舊排序（向下相容）
+        let fetchedInitial = try context.fetch(FetchDescriptor<FrameTemplate>())
+        let initialOrdered = FrameTemplateOrder.sorted(fetchedInitial)
+        #expect(initialOrdered.map(\.name) == ["新模板 C", "中模板 B", "舊模板 A"])
+        #expect(initialOrdered.allSatisfy { $0.sortOrder == nil })
+        #expect(FrameTemplateOrder.topSortOrderForNewTemplate(existing: initialOrdered) == nil)
+
+        // 2. 將最底部「舊模板 A」（index 2）拖到最頂部（index 0）並寫入 SwiftData
+        let movedUp = FrameTemplateOrder.applyMove(on: initialOrdered, from: 2, to: 0)
+        #expect(movedUp.map(\.name) == ["舊模板 A", "新模板 C", "中模板 B"])
+        #expect(movedUp.map(\.sortOrder) == [0, 1, 2])
+        try context.save()
+
+        // 重新撈取確認持久化生效
+        let refetched = try context.fetch(FetchDescriptor<FrameTemplate>())
+        let persistedUp = FrameTemplateOrder.sorted(refetched)
+        #expect(persistedUp.map(\.name) == ["舊模板 A", "新模板 C", "中模板 B"])
+
+        // 3. 將頂部項目（index 0）往下拖到 index 2
+        let movedDown = FrameTemplateOrder.applyMove(on: persistedUp, from: 0, to: 2)
+        #expect(movedDown.map(\.name) == ["新模板 C", "中模板 B", "舊模板 A"])
+        #expect(movedDown.map(\.sortOrder) == [0, 1, 2])
+        try context.save()
+
+        // 4. 在已有自訂順序的情況下新增模板，新模板預設排在最頂端同時保留後續自訂順序
+        let topOrder = FrameTemplateOrder.topSortOrderForNewTemplate(existing: movedDown)
+        #expect(topOrder == -1)
+        let brandNew = FrameTemplate(name: "最新建立 D", createdAt: Date(timeIntervalSince1970: 4000), sortOrder: topOrder)
+        context.insert(brandNew)
+        try context.save()
+
+        let finalOrdered = FrameTemplateOrder.sorted(try context.fetch(FetchDescriptor<FrameTemplate>()))
+        #expect(finalOrdered.map(\.name) == ["最新建立 D", "新模板 C", "中模板 B", "舊模板 A"])
+    }
+
+    @Test func testTemplateReorderResolverTargetIndexAndDisplacement() {
+        // 3 列高度 44、間距 6：y 分別為 0...44, 50...94, 100...144，中心分別為 22, 72, 122
+        let frames = [
+            CGRect(x: 0, y: 0, width: 280, height: 44),
+            CGRect(x: 0, y: 50, width: 280, height: 44),
+            CGRect(x: 0, y: 100, width: 280, height: 44)
+        ]
+
+        // 第 0 列向下拖曳
+        #expect(TemplateReorderResolver.targetIndex(from: 0, draggedMidY: 60, frames: frames) == 0)
+        #expect(TemplateReorderResolver.targetIndex(from: 0, draggedMidY: 75, frames: frames) == 1)
+        #expect(TemplateReorderResolver.targetIndex(from: 0, draggedMidY: 130, frames: frames) == 2)
+
+        // 第 2 列向上拖曳
+        #expect(TemplateReorderResolver.targetIndex(from: 2, draggedMidY: 80, frames: frames) == 2)
+        #expect(TemplateReorderResolver.targetIndex(from: 2, draggedMidY: 65, frames: frames) == 1)
+        #expect(TemplateReorderResolver.targetIndex(from: 2, draggedMidY: 15, frames: frames) == 0)
+
+        // 視覺讓位偏移計算（rowStride = 50）
+        // 當第 0 列移動到第 2 列時，第 1、2 列各向上讓位 -50pt
+        #expect(TemplateReorderResolver.displacementY(for: 0, from: 0, to: 2, rowStride: 50) == 0)
+        #expect(TemplateReorderResolver.displacementY(for: 1, from: 0, to: 2, rowStride: 50) == -50)
+        #expect(TemplateReorderResolver.displacementY(for: 2, from: 0, to: 2, rowStride: 50) == -50)
+
+        // 當第 2 列移動到第 0 列時，第 0、1 列各向下讓位 +50pt
+        #expect(TemplateReorderResolver.displacementY(for: 0, from: 2, to: 0, rowStride: 50) == 50)
+        #expect(TemplateReorderResolver.displacementY(for: 1, from: 2, to: 0, rowStride: 50) == 50)
+        #expect(TemplateReorderResolver.displacementY(for: 2, from: 2, to: 0, rowStride: 50) == 0)
+
+        // 未越過中線（from == to）時無讓位
+        #expect(TemplateReorderResolver.displacementY(for: 1, from: 0, to: 0, rowStride: 50) == 0)
+
+        // 拖曳位移須限制在清單上下邊界內
+        let listBounds = CGRect(x: 0, y: 0, width: 280, height: 144)
+        #expect(TemplateReorderResolver.clampedTranslationY(proposed: -80, rowFrame: frames[0], listBounds: listBounds) == 0)
+        #expect(TemplateReorderResolver.clampedTranslationY(proposed: 200, rowFrame: frames[0], listBounds: listBounds) == 100)
+        #expect(TemplateReorderResolver.clampedTranslationY(proposed: -200, rowFrame: frames[2], listBounds: listBounds) == -100)
     }
 }

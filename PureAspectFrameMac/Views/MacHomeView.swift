@@ -581,11 +581,20 @@ public struct MacHomeView: View {
     }
 
     // MARK: - Templates Management (Task 8.7)
+    private var orderedTemplates: [FrameTemplate] {
+        FrameTemplateOrder.sorted(templates)
+    }
+
     private var templatesListView: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text("已儲存的畫布模板 (\(templates.count))")
+                Text("已儲存的畫布模板 (\(orderedTemplates.count))")
                     .font(.headline)
+                if orderedTemplates.count > 1 {
+                    Text("長按可拖動調整順序")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 TextField("輸入新模板名稱（選填）", text: $newTemplateName)
                     .textFieldStyle(.roundedBorder)
@@ -601,8 +610,17 @@ public struct MacHomeView: View {
 
             Divider()
 
-            List {
-                ForEach(templates) { template in
+            ScrollView(.vertical, showsIndicators: true) {
+                MacTemplateReorderableList(
+                    templates: orderedTemplates,
+                    rowSpacing: 8,
+                    cornerRadius: 8,
+                    canReorderRow: { editingTemplateID != $0.id },
+                    onCommitReorder: { source, destination in
+                        _ = FrameTemplateOrder.applyMove(on: orderedTemplates, from: source, to: destination)
+                        try? modelContext.save()
+                    }
+                ) { template, isDragging in
                     let isHovered = (hoveredTemplateID == template.id)
                     HStack(spacing: 12) {
                         if editingTemplateID == template.id {
@@ -620,6 +638,13 @@ public struct MacHomeView: View {
                             }
                             Spacer()
                         } else {
+                            if orderedTemplates.count > 1 {
+                                Image(systemName: "line.3.horizontal")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(isDragging ? Color.accentColor : Color.secondary.opacity(isHovered ? 0.9 : 0.45))
+                                    .frame(width: 16)
+                            }
+
                             TemplateListThumbnailView(
                                 template: template,
                                 maxEdge: 44,
@@ -645,19 +670,29 @@ public struct MacHomeView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                            .fill(
+                                isDragging
+                                    ? Color.accentColor.opacity(0.12)
+                                    : (isHovered ? Color.primary.opacity(0.06) : Color.primary.opacity(0.03))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
                     )
                     .onHover { hovering in
                         hoveredTemplateID = hovering ? template.id : (hoveredTemplateID == template.id ? nil : hoveredTemplateID)
                     }
                 }
+                .padding(16)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
-                if templates.isEmpty {
+                if orderedTemplates.isEmpty {
                     Text("尚無儲存的模板（可在編輯器右側面板或頂部選單將當前排版另存為新模板）")
                         .foregroundStyle(.secondary)
                 }
@@ -667,7 +702,7 @@ public struct MacHomeView: View {
 
     private func createDefaultMacTemplate() {
         let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = trimmed.isEmpty ? "新畫布模板 \(templates.count + 1)" : trimmed
+        let finalName = trimmed.isEmpty ? "新畫布模板 \(orderedTemplates.count + 1)" : trimmed
         let defaultDoc = FrameDocument()
         let json = (try? JSONEncoder().encode(defaultDoc)).flatMap { String(data: $0, encoding: .utf8) }
         let imported = QuickImportRendering.firstImportedPhoto(from: artworks)
@@ -679,7 +714,8 @@ public struct MacHomeView: View {
         let tpl = FrameTemplate(
             name: finalName,
             documentJSON: json,
-            previewImageData: previewData
+            previewImageData: previewData,
+            sortOrder: FrameTemplateOrder.topSortOrderForNewTemplate(existing: orderedTemplates)
         )
         modelContext.insert(tpl)
         try? modelContext.save()

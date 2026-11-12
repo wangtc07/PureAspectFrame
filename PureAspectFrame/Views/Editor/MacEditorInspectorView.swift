@@ -1215,72 +1215,94 @@ public struct MacEditorInspectorView: View {
                 }
 
                 if !savedTemplates.isEmpty {
+                    let orderedTemplates = FrameTemplateOrder.sorted(savedTemplates)
                     Divider()
                         .overlay(Color.primary.opacity(0.08))
 
-                    Text("已儲存的模板")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("已儲存的模板")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if orderedTemplates.count > 1 {
+                            Text("長按可拖動排序")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
 
-                    VStack(spacing: 6) {
-                        ForEach(savedTemplates) { template in
-                            HStack(spacing: 6) {
-                                if editingTemplateID == template.id {
-                                    MacFocusableTextField(
-                                        placeholder: "模板名稱",
-                                        text: $editingTemplateName,
-                                        onSubmitAction: {
-                                            commitTemplateRename(template)
-                                        },
-                                        onCancelAction: {
-                                            editingTemplateID = nil
-                                        }
-                                    )
-
-                                    RowIconActionButton(systemName: "checkmark", tint: .accentColor, size: 28, helpText: "確認名稱") {
+                    MacTemplateReorderableList(
+                        templates: orderedTemplates,
+                        rowSpacing: 6,
+                        cornerRadius: 8,
+                        canReorderRow: { editingTemplateID != $0.id },
+                        onCommitReorder: { source, destination in
+                            _ = FrameTemplateOrder.applyMove(on: orderedTemplates, from: source, to: destination)
+                            try? modelContext.save()
+                        }
+                    ) { template, isDragging in
+                        HStack(spacing: 6) {
+                            if editingTemplateID == template.id {
+                                MacFocusableTextField(
+                                    placeholder: "模板名稱",
+                                    text: $editingTemplateName,
+                                    onSubmitAction: {
                                         commitTemplateRename(template)
-                                    }
-                                    RowIconActionButton(systemName: "xmark", size: 28, helpText: "取消") {
+                                    },
+                                    onCancelAction: {
                                         editingTemplateID = nil
                                     }
-                                } else {
-                                    TemplateListThumbnailView(
-                                        template: template,
-                                        maxEdge: 28,
-                                        fallbackPhoto: session.currentEntry?.cgImage,
-                                        fallbackExif: session.currentEntry?.exif
-                                    )
+                                )
 
-                                    Text(template.name)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(1)
+                                RowIconActionButton(systemName: "checkmark", tint: .accentColor, size: 28, helpText: "確認名稱") {
+                                    commitTemplateRename(template)
+                                }
+                                RowIconActionButton(systemName: "xmark", size: 28, helpText: "取消") {
+                                    editingTemplateID = nil
+                                }
+                            } else {
+                                if orderedTemplates.count > 1 {
+                                    Image(systemName: "line.3.horizontal")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(isDragging ? Color.accentColor : Color.secondary.opacity(0.6))
+                                }
 
-                                    Spacer(minLength: 4)
+                                TemplateListThumbnailView(
+                                    template: template,
+                                    maxEdge: 28,
+                                    fallbackPhoto: session.currentEntry?.cgImage,
+                                    fallbackExif: session.currentEntry?.exif
+                                )
 
-                                    RowIconActionButton(systemName: "pencil", size: 28, helpText: "修改模板名稱") {
-                                        editingTemplateID = template.id
-                                        editingTemplateName = template.name
-                                    }
+                                Text(template.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
 
-                                    CapsuleActionButton("套用", style: .prominent, height: 28) {
-                                        performImmediateEdit { snapshot in
-                                            snapshot.apply(template: template.document)
-                                        }
-                                    }
+                                Spacer(minLength: 4)
 
-                                    RowIconActionButton(systemName: "trash", isDestructive: true, size: 28, helpText: "刪除模板") {
-                                        modelContext.delete(template)
-                                        try? modelContext.save()
+                                RowIconActionButton(systemName: "pencil", size: 28, helpText: "修改模板名稱") {
+                                    editingTemplateID = template.id
+                                    editingTemplateName = template.name
+                                }
+
+                                CapsuleActionButton("套用", style: .prominent, height: 28) {
+                                    performImmediateEdit { snapshot in
+                                        snapshot.apply(template: template.document)
                                     }
                                 }
+
+                                RowIconActionButton(systemName: "trash", isDestructive: true, size: 28, helpText: "刪除模板") {
+                                    modelContext.delete(template)
+                                    try? modelContext.save()
+                                }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.primary.opacity(0.04))
-                            )
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isDragging ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.04))
+                        )
                     }
                 }
             }
@@ -1300,7 +1322,8 @@ public struct MacEditorInspectorView: View {
         let template = FrameTemplate(
             name: finalName,
             documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8),
-            previewImageData: previewData
+            previewImageData: previewData,
+            sortOrder: FrameTemplateOrder.topSortOrderForNewTemplate(existing: savedTemplates)
         )
         modelContext.insert(template)
         try? modelContext.save()

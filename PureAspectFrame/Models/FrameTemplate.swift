@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import SwiftData
 
 /// 自訂畫布與排版模板模型 (SwiftData)
@@ -28,6 +29,8 @@ public final class FrameTemplate {
 
     public var isBuiltIn: Bool
     public var createdAt: Date
+    /// 自訂列表排序索引（Optional 以利 SwiftData 輕量遷移；nil 代表依預設建立時間排序）
+    public var sortOrder: Int?
     
     public init(
         id: UUID = UUID(),
@@ -43,7 +46,8 @@ public final class FrameTemplate {
         document: FrameDocument? = nil,
         previewImageData: Data? = nil,
         isBuiltIn: Bool = false,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        sortOrder: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -66,6 +70,7 @@ public final class FrameTemplate {
         self.previewImageData = previewImageData
         self.isBuiltIn = isBuiltIn
         self.createdAt = createdAt
+        self.sortOrder = sortOrder
     }
     
     public var canvasRatio: CanvasRatio {
@@ -127,5 +132,110 @@ public final class FrameTemplate {
             return migrated.document
         }
         return FrameDocument()
+    }
+}
+
+/// 模板庫排序與持久化輔助（macOS 自訂拖曳排序用；未曾排序時退回建立時間由新到舊）。
+public enum FrameTemplateOrder {
+    public static func sorted(_ templates: [FrameTemplate]) -> [FrameTemplate] {
+        templates.sorted { lhs, rhs in
+            switch (lhs.sortOrder, rhs.sortOrder) {
+            case let (l?, r?):
+                if l != r { return l < r }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            case (nil, .some):
+                return true
+            case (.some, nil):
+                return false
+            case (nil, nil):
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        }
+    }
+
+    @discardableResult
+    public static func applyMove(
+        on orderedTemplates: [FrameTemplate],
+        from sourceIndex: Int,
+        to destinationIndex: Int
+    ) -> [FrameTemplate] {
+        guard orderedTemplates.indices.contains(sourceIndex),
+              orderedTemplates.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else {
+            return orderedTemplates
+        }
+        var reordered = orderedTemplates
+        let moved = reordered.remove(at: sourceIndex)
+        reordered.insert(moved, at: destinationIndex)
+        for (index, item) in reordered.enumerated() {
+            item.sortOrder = index
+        }
+        return reordered
+    }
+
+    public static func topSortOrderForNewTemplate(existing: [FrameTemplate]) -> Int? {
+        guard let minOrder = existing.compactMap(\.sortOrder).min() else { return nil }
+        return minOrder - 1
+    }
+}
+
+/// 長按拖曳模板列表時的垂直目標索引、讓位偏移與範圍限制計算。
+public enum TemplateReorderResolver {
+    public static func targetIndex(
+        from sourceIndex: Int,
+        draggedMidY: CGFloat,
+        frames: [CGRect]
+    ) -> Int {
+        guard frames.indices.contains(sourceIndex) else {
+            return min(max(sourceIndex, 0), max(frames.count - 1, 0))
+        }
+        var target = sourceIndex
+        if draggedMidY >= frames[sourceIndex].midY {
+            if sourceIndex + 1 < frames.count {
+                for index in (sourceIndex + 1)..<frames.count {
+                    if draggedMidY > frames[index].midY {
+                        target = index
+                    } else {
+                        break
+                    }
+                }
+            }
+        } else if sourceIndex > 0 {
+            for index in stride(from: sourceIndex - 1, through: 0, by: -1) {
+                if draggedMidY < frames[index].midY {
+                    target = index
+                } else {
+                    break
+                }
+            }
+        }
+        return target
+    }
+
+    public static func displacementY(
+        for index: Int,
+        from sourceIndex: Int,
+        to targetIndex: Int,
+        rowStride: CGFloat
+    ) -> CGFloat {
+        guard sourceIndex != targetIndex, index != sourceIndex else { return 0 }
+        if sourceIndex < targetIndex {
+            return (index > sourceIndex && index <= targetIndex) ? -rowStride : 0
+        } else {
+            return (index >= targetIndex && index < sourceIndex) ? rowStride : 0
+        }
+    }
+
+    public static func clampedTranslationY(
+        proposed: CGFloat,
+        rowFrame: CGRect,
+        listBounds: CGRect
+    ) -> CGFloat {
+        let minDelta = listBounds.minY - rowFrame.minY
+        let maxDelta = listBounds.maxY - rowFrame.maxY
+        guard minDelta <= maxDelta else { return proposed }
+        return min(maxDelta, max(minDelta, proposed))
     }
 }

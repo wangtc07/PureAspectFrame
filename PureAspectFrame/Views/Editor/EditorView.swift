@@ -766,6 +766,151 @@ public struct EditorView: View {
     }
 
     private var templateManagementListContent: some View {
+        #if os(macOS)
+        let orderedTemplates = FrameTemplateOrder.sorted(savedTemplates)
+        return ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("儲存目前設定為新模板")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("輸入模板名稱（選填，預設帶入時間）", text: $newTemplateName)
+                            .textFieldStyle(.roundedBorder)
+
+                        HStack {
+                            Spacer()
+                            CapsuleActionButton("另存為新模板", systemImage: "plus", style: .prominent) {
+                                let trimmed = newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let finalName = trimmed.isEmpty
+                                    ? "我的風格 \(Date().formatted(date: .numeric, time: .shortened))"
+                                    : trimmed
+                                let previewData = QuickImportRendering.generateTemplatePreviewData(
+                                    document: session.displayedDocument,
+                                    photo: session.currentEntry?.cgImage,
+                                    exif: session.currentEntry?.exif
+                                )
+                                let template = FrameTemplate(
+                                    name: finalName,
+                                    documentJSON: try? String(data: JSONEncoder().encode(session.displayedDocument), encoding: .utf8),
+                                    previewImageData: previewData,
+                                    sortOrder: FrameTemplateOrder.topSortOrderForNewTemplate(existing: orderedTemplates)
+                                )
+                                modelContext.insert(template)
+                                try? modelContext.save()
+                                newTemplateName = ""
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                    )
+                }
+
+                if !orderedTemplates.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("已儲存的模板 (\(orderedTemplates.count))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if orderedTemplates.count > 1 {
+                                Text("長按可拖動修改順序")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+
+                        MacTemplateReorderableList(
+                            templates: orderedTemplates,
+                            rowSpacing: 8,
+                            cornerRadius: 10,
+                            canReorderRow: { editingTemplateID != $0.id },
+                            onCommitReorder: { source, destination in
+                                _ = FrameTemplateOrder.applyMove(on: orderedTemplates, from: source, to: destination)
+                                try? modelContext.save()
+                            }
+                        ) { template, isDragging in
+                            HStack(spacing: 10) {
+                                if editingTemplateID == template.id {
+                                    TextField("模板名稱", text: $editingTemplateName)
+                                        .textFieldStyle(.roundedBorder)
+                                        .onSubmit {
+                                            commitTemplateRename(template)
+                                        }
+                                    RowIconActionButton(systemName: "checkmark", tint: .accentColor, helpText: "儲存名稱") {
+                                        commitTemplateRename(template)
+                                    }
+                                    RowIconActionButton(systemName: "xmark", helpText: "取消") {
+                                        editingTemplateID = nil
+                                    }
+                                } else {
+                                    if orderedTemplates.count > 1 {
+                                        Image(systemName: "line.3.horizontal")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(isDragging ? Color.accentColor : Color.secondary.opacity(0.55))
+                                    }
+
+                                    TemplateListThumbnailView(
+                                        template: template,
+                                        maxEdge: 44,
+                                        fallbackPhoto: session.currentEntry?.cgImage,
+                                        fallbackExif: session.currentEntry?.exif
+                                    )
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(template.name)
+                                            .font(.body.weight(.medium))
+                                        Text(template.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    RowIconActionButton(systemName: "pencil", helpText: "修改模板名稱") {
+                                        editingTemplateID = template.id
+                                        editingTemplateName = template.name
+                                    }
+
+                                    CapsuleActionButton("套用", style: .prominent, height: 32) {
+                                        session.edit { snapshot in
+                                            snapshot.apply(template: template.document)
+                                        }
+                                        session.commit()
+                                        showingTemplateSheet = false
+                                    }
+
+                                    RowIconActionButton(systemName: "trash", isDestructive: true, helpText: "刪除模板") {
+                                        modelContext.delete(template)
+                                        try? modelContext.save()
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isDragging ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6)
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        #else
         List {
             Section("儲存目前設定為新模板") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -890,10 +1035,7 @@ public struct EditorView: View {
                 }
             }
         }
-        #if os(iOS)
         .listStyle(.insetGrouped)
-        #else
-        .listStyle(.inset)
         #endif
     }
 

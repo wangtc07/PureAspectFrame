@@ -1002,3 +1002,228 @@ public extension View {
     }
 }
 
+#if os(macOS)
+private struct MacTemplateRowFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// macOS 專用模板列表：長按列表項目約 0.22 秒浮起後，即可上下拖曳調整排序並即時讓位預覽。
+public struct MacTemplateReorderableList<RowContent: View>: View {
+    public let templates: [FrameTemplate]
+    public var rowSpacing: CGFloat = 6
+    public var holdDuration: Double = 0.22
+    public var cornerRadius: CGFloat = 8
+    public var canReorderRow: (FrameTemplate) -> Bool = { _ in true }
+    public var onCommitReorder: (_ sourceIndex: Int, _ destinationIndex: Int) -> Void
+    @ViewBuilder public var rowContent: (_ template: FrameTemplate, _ isDragging: Bool) -> RowContent
+
+    @State private var rowFrames: [UUID: CGRect] = [:]
+    @State private var draggingID: UUID? = nil
+    @State private var dragStartIndex: Int = 0
+    @State private var dragStartFrames: [CGRect] = []
+    @State private var dragListBounds: CGRect = .zero
+    @State private var translationY: CGFloat = 0
+    @State private var targetIndex: Int? = nil
+    @State private var hasPushedDragCursor: Bool = false
+    @GestureState private var isGestureLive: Bool = false
+
+    private static var listSpaceName: String { "MacTemplateReorderableListSpace" }
+
+    public init(
+        templates: [FrameTemplate],
+        rowSpacing: CGFloat = 6,
+        holdDuration: Double = 0.22,
+        cornerRadius: CGFloat = 8,
+        canReorderRow: @escaping (FrameTemplate) -> Bool = { _ in true },
+        onCommitReorder: @escaping (_ sourceIndex: Int, _ destinationIndex: Int) -> Void,
+        @ViewBuilder rowContent: @escaping (_ template: FrameTemplate, _ isDragging: Bool) -> RowContent
+    ) {
+        self.templates = templates
+        self.rowSpacing = rowSpacing
+        self.holdDuration = holdDuration
+        self.cornerRadius = cornerRadius
+        self.canReorderRow = canReorderRow
+        self.onCommitReorder = onCommitReorder
+        self.rowContent = rowContent
+    }
+
+    public var body: some View {
+        VStack(spacing: rowSpacing) {
+            ForEach(Array(templates.enumerated()), id: \.element.id) { index, template in
+                let isDragging = (draggingID == template.id)
+                let displacement = rowDisplacement(for: index, isDragging: isDragging)
+                let canDrag = templates.count > 1 && canReorderRow(template)
+
+                rowContent(template, isDragging)
+                    .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay {
+                        if isDragging {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1.2)
+                        }
+                    }
+                    .shadow(
+                        color: .black.opacity(isDragging ? 0.22 : 0),
+                        radius: isDragging ? 10 : 0,
+                        x: 0,
+                        y: isDragging ? 4 : 0
+                    )
+                    .scaleEffect(isDragging ? 1.015 : 1.0)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: MacTemplateRowFramePreferenceKey.self,
+                                value: [template.id: proxy.frame(in: .named(Self.listSpaceName))]
+                            )
+                        }
+                    }
+                    .offset(y: isDragging ? translationY : displacement)
+                    .zIndex(isDragging ? 100 : 0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.86), value: targetIndex)
+                    .animation(.easeOut(duration: 0.14), value: isDragging)
+                    .gesture(
+                        reorderGesture(for: template, index: index),
+                        including: canDrag ? .all : .subviews
+                    )
+                    .help(canDrag ? "長按並上下拖動可修改順序" : "")
+            }
+        }
+        .coordinateSpace(name: Self.listSpaceName)
+        .onPreferenceChange(MacTemplateRowFramePreferenceKey.self) { frames in
+            if draggingID == nil {
+                rowFrames = frames
+            }
+        }
+        .onChange(of: isGestureLive) { _, live in
+            if !live, draggingID != nil {
+                withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
+                    resetDragState()
+                }
+            }
+        }
+        .onDisappear {
+            popDragCursorIfNeeded()
+        }
+    }
+
+    private func rowDisplacement(for index: Int, isDragging: Bool) -> CGFloat {
+        guard !isDragging,
+              draggingID != nil,
+              let activeTarget = targetIndex,
+              dragStartFrames.indices.contains(dragStartIndex) else {
+            return 0
+        }
+        let stride: CGFloat = {
+            if dragStartIndex + 1 < dragStartFrames.count {
+                return max(1, dragStartFrames[dragStartIndex + 1].minY - dragStartFrames[dragStartIndex].minY)
+            }
+            if dragStartIndex > 0 {
+                return max(1, dragStartFrames[dragStartIndex].minY - dragStartFrames[dragStartIndex - 1].minY)
+            }
+            return dragStartFrames[dragStartIndex].height + rowSpacing
+        }()
+        return TemplateReorderResolver.displacementY(
+            for: index,
+            from: dragStartIndex,
+            to: activeTarget,
+            rowStride: stride
+        )
+    }
+
+    private func reorderGesture(for template: FrameTemplate, index: Int) -> some Gesture {
+        LongPressGesture(minimumDuration: holdDuration, maximumDistance: 8)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.listSpaceName)))
+            .updating($isGestureLive) { value, state, _ in
+                switch value {
+                case .first(true), .second(true, _):
+                    state = true
+                default:
+                    state = false
+                }
+            }
+            .onChanged { value in
+                guard case .second(true, let drag) = value else { return }
+                beginDragIfNeeded(for: template, index: index)
+                guard draggingID == template.id,
+                      dragStartFrames.indices.contains(dragStartIndex) else { return }
+                let raw = drag?.translation.height ?? 0
+                let clamped = TemplateReorderResolver.clampedTranslationY(
+                    proposed: raw,
+                    rowFrame: dragStartFrames[dragStartIndex],
+                    listBounds: dragListBounds
+                )
+                translationY = clamped
+                let draggedMidY = dragStartFrames[dragStartIndex].midY + clamped
+                let nextTarget = TemplateReorderResolver.targetIndex(
+                    from: dragStartIndex,
+                    draggedMidY: draggedMidY,
+                    frames: dragStartFrames
+                )
+                if targetIndex != nextTarget {
+                    targetIndex = nextTarget
+                }
+            }
+            .onEnded { value in
+                guard case .second(true, _) = value, draggingID == template.id else {
+                    resetDragState()
+                    return
+                }
+                let finalTarget = targetIndex ?? dragStartIndex
+                let source = dragStartIndex
+                if finalTarget != source {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        onCommitReorder(source, finalTarget)
+                        resetDragState()
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
+                        resetDragState()
+                    }
+                }
+            }
+    }
+
+    private func beginDragIfNeeded(for template: FrameTemplate, index: Int) {
+        guard draggingID == nil,
+              templates.count > 1,
+              canReorderRow(template) else { return }
+        let capturedFrames = templates.compactMap { rowFrames[$0.id] }
+        guard capturedFrames.count == templates.count,
+              capturedFrames.indices.contains(index) else { return }
+        let unionRect = capturedFrames.dropFirst().reduce(capturedFrames[0]) { $0.union($1) }
+        draggingID = template.id
+        dragStartIndex = index
+        dragStartFrames = capturedFrames
+        dragListBounds = unionRect
+        targetIndex = index
+        translationY = 0
+        if !hasPushedDragCursor {
+            NSCursor.closedHand.push()
+            hasPushedDragCursor = true
+        }
+    }
+
+    private func resetDragState() {
+        draggingID = nil
+        dragStartIndex = 0
+        dragStartFrames = []
+        dragListBounds = .zero
+        translationY = 0
+        targetIndex = nil
+        popDragCursorIfNeeded()
+    }
+
+    private func popDragCursorIfNeeded() {
+        if hasPushedDragCursor {
+            NSCursor.pop()
+            hasPushedDragCursor = false
+        }
+    }
+}
+#endif
+
