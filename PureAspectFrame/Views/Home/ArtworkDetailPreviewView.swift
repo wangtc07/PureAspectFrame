@@ -1128,13 +1128,6 @@ public struct ArtworkDetailPreviewView: View {
                 isChromeHidden = false
             }
         }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            let targetWindow = window.sheetParent ?? window
-            let isNativeFS = targetWindow.styleMask.contains(.fullScreen)
-            if isFullScreen != isNativeFS {
-                targetWindow.toggleFullScreen(nil)
-            }
-        }
     }
 
     private func exitFullScreen() {

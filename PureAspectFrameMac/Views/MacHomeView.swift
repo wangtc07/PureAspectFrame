@@ -166,7 +166,10 @@ public struct MacHomeView: View {
         .onAppear {
             FrameTemplateSeedService.seedBuiltInTemplatesIfNeeded(in: modelContext)
         }
-        .sheet(item: $quickImportPayload) { payload in
+        .sheet(item: Binding(
+            get: { isQuickExportFullScreen ? nil : quickImportPayload },
+            set: { quickImportPayload = $0 }
+        )) { payload in
             QuickImportView(
                 entries: payload.entries,
                 initialPreset: payload.preset,
@@ -174,16 +177,55 @@ public struct MacHomeView: View {
                 onOpenFullEditor: { session in
                     quickImportPayload = nil
                     activeEditSession = session
+                },
+                onDismiss: {
+                    quickImportPayload = nil
+                    isQuickExportFullScreen = false
                 }
             )
-            .frame(
-                width: isQuickExportFullScreen ? max(540, windowContentSize.width) : quickSheetSize.width,
-                height: isQuickExportFullScreen ? max(460, windowContentSize.height) : quickSheetSize.height
-            )
+            .frame(width: quickSheetSize.width, height: quickSheetSize.height)
+        }
+        .onChange(of: isQuickExportFullScreen) { _, isFS in
+            if isFS, let payload = quickImportPayload {
+                MacFullScreenPresenter.shared.present(
+                    modelContainer: modelContext.container,
+                    onDismiss: {
+                        isQuickExportFullScreen = false
+                    }
+                ) {
+                    QuickImportView(
+                        entries: payload.entries,
+                        initialPreset: payload.preset,
+                        isFullScreen: Binding(
+                            get: { isQuickExportFullScreen },
+                            set: { newValue in
+                                isQuickExportFullScreen = newValue
+                                if !newValue {
+                                    MacFullScreenPresenter.shared.dismiss()
+                                }
+                            }
+                        ),
+                        onOpenFullEditor: { session in
+                            MacFullScreenPresenter.shared.dismiss()
+                            isQuickExportFullScreen = false
+                            quickImportPayload = nil
+                            activeEditSession = session
+                        },
+                        onDismiss: {
+                            MacFullScreenPresenter.shared.dismiss()
+                            isQuickExportFullScreen = false
+                            quickImportPayload = nil
+                        }
+                    )
+                }
+            } else if !isFS {
+                MacFullScreenPresenter.shared.dismiss()
+            }
         }
         .onChange(of: quickImportPayload == nil) { _, isNil in
             if isNil {
                 isQuickExportFullScreen = false
+                MacFullScreenPresenter.shared.dismiss()
             }
         }
         .sheet(isPresented: $showingQuickImportTemplatePicker) {
@@ -191,7 +233,10 @@ public struct MacHomeView: View {
                 openFilePickerForQuickImport(with: selectedPreset)
             }
         }
-        .sheet(item: $previewingArtwork) { record in
+        .sheet(item: Binding(
+            get: { isPreviewFullScreen ? nil : previewingArtwork },
+            set: { previewingArtwork = $0 }
+        )) { record in
             ArtworkDetailPreviewView(
                 record: record,
                 isFullScreen: $isPreviewFullScreen,
@@ -210,14 +255,54 @@ public struct MacHomeView: View {
                     previewingArtwork = nil
                 }
             )
-            .frame(
-                width: isPreviewFullScreen ? max(540, windowContentSize.width) : previewSheetSize.width,
-                height: isPreviewFullScreen ? max(460, windowContentSize.height) : previewSheetSize.height
-            )
+            .frame(width: previewSheetSize.width, height: previewSheetSize.height)
+        }
+        .onChange(of: isPreviewFullScreen) { _, isFS in
+            if isFS, let record = previewingArtwork {
+                MacFullScreenPresenter.shared.present(
+                    modelContainer: modelContext.container,
+                    onDismiss: {
+                        isPreviewFullScreen = false
+                    }
+                ) {
+                    ArtworkDetailPreviewView(
+                        record: record,
+                        isFullScreen: Binding(
+                            get: { isPreviewFullScreen },
+                            set: { newValue in
+                                isPreviewFullScreen = newValue
+                                if !newValue {
+                                    MacFullScreenPresenter.shared.dismiss()
+                                }
+                            }
+                        ),
+                        onDismiss: {
+                            MacFullScreenPresenter.shared.dismiss()
+                            isPreviewFullScreen = false
+                            previewingArtwork = nil
+                        },
+                        onOpenEditor: { session, _ in
+                            MacFullScreenPresenter.shared.dismiss()
+                            isPreviewFullScreen = false
+                            previewingArtwork = nil
+                            activeEditSession = session
+                        },
+                        onDelete: { target in
+                            MacFullScreenPresenter.shared.dismiss()
+                            deleteSingleArtwork(target)
+                            isPreviewFullScreen = false
+                            previewingArtwork = nil
+                        }
+                    )
+                }
+            } else if !isFS {
+                MacFullScreenPresenter.shared.dismiss()
+            }
         }
         .onChange(of: previewingArtwork == nil) { _, isNil in
             if isNil {
                 isPreviewFullScreen = false
+                MacFullScreenPresenter.shared.dismiss()
             }
         }
         .sheet(item: $infoArtwork) { record in
@@ -503,6 +588,7 @@ public struct MacHomeView: View {
 
                 Button {
                     previewingArtwork = record
+                    isPreviewFullScreen = true
                 } label: {
                     Label("全螢幕預覽", systemImage: "eye")
                 }

@@ -85,6 +85,14 @@ public struct QuickImportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     public var onOpenFullEditor: ((EditSession) -> Void)?
+    public var onDismiss: (() -> Void)? = nil
+
+    public static func stagePadding(isFullScreen: Bool, isBatchMode: Bool) -> EdgeInsets {
+        if isFullScreen {
+            return EdgeInsets(top: 32, leading: 32, bottom: 32, trailing: 32)
+        }
+        return EdgeInsets(top: 54, leading: 24, bottom: isBatchMode ? 130 : 96, trailing: 24)
+    }
     
     public init(
         sourceImage: Binding<CGImage>,
@@ -93,7 +101,8 @@ public struct QuickImportView: View {
         sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
         isFullScreen: Binding<Bool> = .constant(false),
-        onOpenFullEditor: ((EditSession) -> Void)? = nil
+        onOpenFullEditor: ((EditSession) -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         self._sourceImage = sourceImage
         self.exifMetadata = exifMetadata
@@ -103,6 +112,7 @@ public struct QuickImportView: View {
         self.initialPreset = initialPreset
         self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
+        self.onDismiss = onDismiss
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
@@ -115,7 +125,8 @@ public struct QuickImportView: View {
         sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
         isFullScreen: Binding<Bool> = .constant(false),
-        onOpenFullEditor: ((EditSession) -> Void)? = nil
+        onOpenFullEditor: ((EditSession) -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         self._sourceImage = .constant(sourceImage)
         self.exifMetadata = exifMetadata
@@ -125,6 +136,7 @@ public struct QuickImportView: View {
         self.initialPreset = initialPreset
         self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
+        self.onDismiss = onDismiss
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
@@ -134,7 +146,8 @@ public struct QuickImportView: View {
         entries: [PhotoEntry],
         initialPreset: QuickImportPresetItem? = nil,
         isFullScreen: Binding<Bool> = .constant(false),
-        onOpenFullEditor: ((EditSession) -> Void)? = nil
+        onOpenFullEditor: ((EditSession) -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         let first = entries.first
         let cg = first?.cgImage ?? DemoImageProvider.makeDemoImage()
@@ -147,6 +160,7 @@ public struct QuickImportView: View {
         self.initialPreset = initialPreset
         self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
+        self.onDismiss = onDismiss
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
         }
@@ -291,7 +305,13 @@ public struct QuickImportView: View {
             onPrevious: { switchToBatchPhoto(index: currentBatchIndex - 1) },
             onNext: { switchToBatchPhoto(index: currentBatchIndex + 1) },
             onExport: { performQuickExport() },
-            onDismiss: { dismiss() },
+            onDismiss: {
+                if let onDismiss {
+                    onDismiss()
+                } else {
+                    dismiss()
+                }
+            },
             onExitFullScreen: {
                 #if os(macOS)
                 exitFullScreen()
@@ -415,7 +435,11 @@ public struct QuickImportView: View {
     private var topNavigationBar: some View {
         HStack(spacing: 12) {
             Button {
-                dismiss()
+                if let onDismiss {
+                    onDismiss()
+                } else {
+                    dismiss()
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .semibold))
@@ -649,9 +673,7 @@ public struct QuickImportView: View {
                                     .help("長按編輯剪裁")
                             }
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.top, 60)
-                        .padding(.bottom, 12)
+                        .padding(Self.stagePadding(isFullScreen: isFullScreen, isBatchMode: isBatchMode))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .scaleEffect(stageZoomScale)
                         .offset(stageZoomOffset)
@@ -919,13 +941,6 @@ public struct QuickImportView: View {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
             isFullScreen.toggle()
             isChromeHidden = false
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            let targetWindow = window.sheetParent ?? window
-            let isNativeFS = targetWindow.styleMask.contains(.fullScreen)
-            if isFullScreen != isNativeFS {
-                targetWindow.toggleFullScreen(nil)
-            }
         }
     }
 
@@ -1449,7 +1464,11 @@ public struct QuickImportView: View {
             ExportDirectoryService.shared.revealInFinder(urls: allWrittenURLs)
         }
         // 1. enter 導出後，視窗關閉
-        dismiss()
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
         #else
         showingShareSheet = true
         #endif
@@ -1549,7 +1568,11 @@ public struct QuickImportView: View {
             ExportDirectoryService.shared.revealInFinder(urls: written)
         }
         // 1. enter 導出後，視窗關閉
-        dismiss()
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
         #else
         if !iosShareURLs.isEmpty {
             exportItems = iosShareURLs

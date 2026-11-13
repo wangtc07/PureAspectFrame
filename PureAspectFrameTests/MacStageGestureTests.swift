@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
+import SwiftUI
 import SwiftData
 @testable import PureAspectFrame
 
@@ -402,5 +403,21 @@ struct MacStageGestureTests {
         #expect(QuickImportView.resolveEscAction(isCropping: true, isFullScreen: true) == .cancelCrop)
         #expect(QuickImportView.resolveEscAction(isCropping: false, isFullScreen: true) == .exitFullScreen)
         #expect(QuickImportView.resolveEscAction(isCropping: false, isFullScreen: false) == .dismiss)
+    }
+
+    @Test func testQuickImportStagePaddingSymmetricInFullScreen() {
+        let fullScreenPadding = QuickImportView.stagePadding(isFullScreen: true, isBatchMode: false)
+        #expect(fullScreenPadding.top == fullScreenPadding.bottom)
+        #expect(fullScreenPadding.top == 32)
+        #expect(fullScreenPadding.leading == 32)
+        #expect(fullScreenPadding.trailing == 32)
+
+        let windowedSinglePadding = QuickImportView.stagePadding(isFullScreen: false, isBatchMode: false)
+        #expect(windowedSinglePadding.top == 54)
+        #expect(windowedSinglePadding.bottom == 96)
+
+        let windowedBatchPadding = QuickImportView.stagePadding(isFullScreen: false, isBatchMode: true)
+        #expect(windowedBatchPadding.top == 54)
+        #expect(windowedBatchPadding.bottom == 130)
     }
 }
