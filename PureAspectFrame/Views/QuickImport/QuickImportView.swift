@@ -40,7 +40,29 @@ public struct QuickImportView: View {
     @State private var exportItems: [Any] = []
     #if os(macOS)
     @State private var isHoveringStage: Bool = false
+    @State private var isStagePanning: Bool = false
     #endif
+
+    // 多模板選擇狀態 (Shift+點選支援至多 2 個模板)
+    @State private var selectedPresetIDs: [String] = []
+
+    // 全畫面顯示狀態（macOS）
+    @Binding var isFullScreenBinding: Bool
+    @State private var localIsFullScreen: Bool = false
+    private var isFullScreen: Bool {
+        get { isFullScreenBinding }
+        nonmutating set {
+            isFullScreenBinding = newValue
+            localIsFullScreen = newValue
+        }
+    }
+
+    // 裁切狀態（長按照片進入裁切，對齊 CanvasStageView）
+    @State private var crops: [Int: CropTransform] = [:]
+    @State private var isQuickCropping: Bool = false
+    @State private var quickCropCheckpoint: CropTransform? = nil
+    @State private var dragStartCrop: CropTransform? = nil
+    @State private var pinchStartCrop: CropTransform? = nil
     
     @AppStorage(StoragePolicy.defaultStoragePolicyKey) private var defaultStoragePolicyRaw: String = StoragePolicy.settingsOnly.rawValue
     @Environment(\.dismiss) private var dismiss
@@ -53,6 +75,7 @@ public struct QuickImportView: View {
         originalMetadata: OriginalImageMetadata? = nil,
         sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
+        isFullScreen: Binding<Bool> = .constant(false),
         onOpenFullEditor: ((EditSession) -> Void)? = nil
     ) {
         self._sourceImage = sourceImage
@@ -61,6 +84,7 @@ public struct QuickImportView: View {
         self.sourceFilename = sourceFilename
         self.batchEntries = []
         self.initialPreset = initialPreset
+        self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
@@ -73,6 +97,7 @@ public struct QuickImportView: View {
         originalMetadata: OriginalImageMetadata? = nil,
         sourceFilename: String? = nil,
         initialPreset: QuickImportPresetItem? = nil,
+        isFullScreen: Binding<Bool> = .constant(false),
         onOpenFullEditor: ((EditSession) -> Void)? = nil
     ) {
         self._sourceImage = .constant(sourceImage)
@@ -81,6 +106,7 @@ public struct QuickImportView: View {
         self.sourceFilename = sourceFilename
         self.batchEntries = []
         self.initialPreset = initialPreset
+        self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
@@ -90,6 +116,7 @@ public struct QuickImportView: View {
     public init(
         entries: [PhotoEntry],
         initialPreset: QuickImportPresetItem? = nil,
+        isFullScreen: Binding<Bool> = .constant(false),
         onOpenFullEditor: ((EditSession) -> Void)? = nil
     ) {
         let first = entries.first
@@ -101,6 +128,7 @@ public struct QuickImportView: View {
         self.sourceFilename = first?.sourceFilename
         self.batchEntries = entries
         self.initialPreset = initialPreset
+        self._isFullScreenBinding = isFullScreen
         self.onOpenFullEditor = onOpenFullEditor
         if let initialPreset {
             self._selectedPresetItem = State(initialValue: initialPreset)
@@ -282,6 +310,19 @@ public struct QuickImportView: View {
                 .buttonStyle(.chromePressable)
                 .help("直接導出 (Return)")
                 .accessibilityLabel("直接導出")
+
+                #if os(macOS)
+                Button {
+                    toggleFullScreen()
+                } label: {
+                    Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+                }
+                .buttonStyle(.chromePressable)
+                .help(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+                .accessibilityLabel(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+                #endif
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -292,10 +333,13 @@ public struct QuickImportView: View {
             canPrevious: currentBatchIndex > 0,
             canNext: currentBatchIndex + 1 < batchEntries.count,
             showingFullEditor: showingFullEditor,
+            isCropping: isQuickCropping,
             onPrevious: { switchToBatchPhoto(index: currentBatchIndex - 1) },
             onNext: { switchToBatchPhoto(index: currentBatchIndex + 1) },
             onExport: { performQuickExport() },
-            onDismiss: { dismiss() }
+            onDismiss: { dismiss() },
+            onConfirmCrop: { confirmQuickCrop() },
+            onCancelCrop: { cancelQuickCrop() }
         ))
             #if os(iOS)
             .fullScreenCover(isPresented: $showingFullEditor) {
@@ -318,6 +362,9 @@ public struct QuickImportView: View {
                     initialPreset: initialPreset,
                     availablePresets: availablePresets
                 )
+                if selectedPresetIDs.isEmpty {
+                    selectedPresetIDs = [resolved.id]
+                }
                 if selectedPresetItem.id != resolved.id || previewImages.isEmpty {
                     selectPreset(resolved)
                 }
@@ -360,11 +407,18 @@ public struct QuickImportView: View {
         activeExif: ExifMetadata,
         activeOriginalMetadata: OriginalImageMetadata? = nil,
         activeSourceFilename: String? = nil,
-        preset: QuickImportPresetItem
+        preset: QuickImportPresetItem,
+        crops: [Int: CropTransform] = [:]
     ) -> EditSession {
         let doc = preset.document ?? FrameDocument()
+        let session: EditSession
         if !entries.isEmpty {
-            return EditSession(entries: entries, document: doc)
+            session = EditSession(entries: entries, document: doc)
+            for (idx, entry) in entries.enumerated() {
+                if let crop = crops[idx] {
+                    session.editCrop(for: entry.id) { $0 = crop }
+                }
+            }
         } else {
             let entry = PhotoEntry(
                 pixelSize: CGSize(width: activeSourceImage.width, height: activeSourceImage.height),
@@ -373,8 +427,12 @@ public struct QuickImportView: View {
                 originalMetadata: activeOriginalMetadata,
                 sourceFilename: activeSourceFilename
             )
-            return EditSession(entries: [entry], document: doc)
+            session = EditSession(entries: [entry], document: doc)
+            if let crop = crops[0] {
+                session.editCrop(for: entry.id) { $0 = crop }
+            }
         }
+        return session
     }
 
     public func makeFullEditorSession() -> EditSession {
@@ -384,7 +442,8 @@ public struct QuickImportView: View {
             activeExif: activeExif,
             activeOriginalMetadata: activeOriginalMetadata,
             activeSourceFilename: activeSourceFilename,
-            preset: selectedPresetItem
+            preset: selectedPresetItem,
+            crops: crops
         )
     }
 
@@ -396,38 +455,209 @@ public struct QuickImportView: View {
     // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
     private var mainPreviewStage: some View {
         GeometryReader { geo in
+            let doc = selectedPresetItem.document
+            let photo = activeSourceImage
+            let exif = activeExif
+            let crop = currentCrop
+            let photoSize = CGSize(width: photo.width, height: photo.height)
+            let scene: FrameScene? = doc.map {
+                FrameScene(
+                    document: $0,
+                    photoPixelSize: photoSize,
+                    crop: crop,
+                    pixels: .sns,
+                    exif: exif
+                )
+            }
+
+            let canvasW: CGFloat = CGFloat(scene?.canvasSize.width ?? 0)
+            let canvasH: CGFloat = CGFloat(scene?.canvasSize.height ?? 0)
+            let placement: CanvasStageView.FitPlacement = (canvasW > 0 && canvasH > 0)
+                ? CanvasStageView.fitPlacement(
+                    slotSize: geo.size,
+                    canvasSize: CGSize(width: canvasW, height: canvasH),
+                    reservedBottom: 0,
+                    referenceFit: 0,
+                    margin: 48
+                )
+                : CanvasStageView.FitPlacement(paintFit: 1.0, scale: 1.0, center: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2))
+
+            let paintFit = placement.paintFit
+            let centeredScale = placement.scale
+            let visualFit = paintFit * centeredScale
+
+            let canvasPaintW = canvasW * paintFit
+            let canvasPaintH = canvasH * paintFit
+
+            let cropW = CGFloat(scene?.display.width ?? 0) * paintFit
+            let cropH = CGFloat(scene?.display.height ?? 0) * paintFit
+            let cropX = CGFloat(scene?.display.x ?? 0) * paintFit
+            let cropY = CGFloat(scene?.display.y ?? 0) * paintFit
+
             ZStack {
                 // 背景透明點擊區，支援雙擊重設/放大與全域拖曳縮放手勢
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(stageZoomGesture)
                     .onTapGesture(count: 2) {
-                        resetStageZoom()
-                    }
-                
-                if previewImages.isEmpty {
-                    ProgressView()
-                } else {
-                    HStack(spacing: 12) {
-                        ForEach(Array(previewImages.enumerated()), id: \.offset) { index, slice in
-                            Image(decorative: slice, scale: 1.0)
-                                .resizable()
-                                .scaledToFit()
-                                .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
+                        if isQuickCropping {
+                            confirmQuickCrop()
+                        } else {
+                            resetStageZoom()
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 60)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(stageZoomScale)
-                    .offset(stageZoomOffset)
-                    .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomScale)
-                    .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomOffset)
+                    .onTapGesture(count: 1) {
+                        if isQuickCropping {
+                            cancelQuickCrop()
+                        }
+                    }
+
+                if isQuickCropping, let activeScene = scene {
+                    let bleedContent = CanvasStageView.stabilizedCropBleedBounds(
+                        canvasSize: CGSize(width: canvasW, height: canvasH),
+                        imageRect: activeScene.imageRect,
+                        previous: nil
+                    )
+                    let bleed = CanvasStageView.cropBleedLayout(contentRect: bleedContent)
+                    let paintW = bleed.contentRect.width * paintFit
+                    let paintH = bleed.contentRect.height * paintFit
+                    let paintAlign = CGSize(
+                        width: bleed.paintAlignOffset.width * paintFit,
+                        height: bleed.paintAlignOffset.height * paintFit
+                    )
+
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .frame(width: canvasPaintW, height: canvasPaintH)
+                            .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
+
+                        Canvas { ctx, _ in
+                            ctx.withCGContext { cgContext in
+                                FramePainter.paint(
+                                    scene: activeScene,
+                                    photo: photo,
+                                    into: cgContext,
+                                    scale: paintFit,
+                                    drawGuides: true,
+                                    dimmedOverflow: true,
+                                    contentOrigin: bleed.contentOrigin
+                                )
+                            }
+                        }
+                        .frame(width: paintW, height: paintH)
+                        .offset(x: paintAlign.width, y: paintAlign.height)
+                        .allowsHitTesting(false)
+
+                        RoundedRectangle(cornerRadius: 0)
+                            .strokeBorder(
+                                Color.white.opacity(0.85),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                            )
+                            .frame(width: cropW, height: cropH)
+                            .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
+                            .allowsHitTesting(false)
+
+                        Color.clear
+                            .frame(width: max(1, cropW), height: max(1, cropH))
+                            .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                confirmQuickCrop()
+                            }
+                    }
+                    .frame(width: canvasPaintW, height: canvasPaintH, alignment: .topLeading)
+                    .transaction { $0.animation = nil }
+                    .scaleEffect(centeredScale, anchor: .center)
+                    .offset(
+                        x: placement.center.x - geo.size.width / 2,
+                        y: placement.center.y - geo.size.height / 2
+                    )
+                    .simultaneousGesture(cropDragGesture(scene: activeScene, scaleFactor: visualFit))
+                    .simultaneousGesture(cropPinchGesture(scene: activeScene))
+                } else {
+                    if previewImages.isEmpty {
+                        ProgressView()
+                    } else {
+                        ZStack {
+                            HStack(spacing: 12) {
+                                ForEach(Array(previewImages.enumerated()), id: \.offset) { index, slice in
+                                    Image(decorative: slice, scale: 1.0)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
+                                }
+                            }
+
+                            if !selectedPresetItem.isOriginal, scene != nil, canvasPaintW > 0, canvasPaintH > 0 {
+                                Color.clear
+                                    .frame(width: max(1, cropW), height: max(1, cropH))
+                                    .position(x: cropX + cropW / 2.0, y: cropY + cropH / 2.0)
+                                    .contentShape(Rectangle())
+                                    .frame(width: canvasPaintW, height: canvasPaintH, alignment: .topLeading)
+                                    .scaleEffect(centeredScale, anchor: .center)
+                                    .offset(
+                                        x: placement.center.x - geo.size.width / 2,
+                                        y: placement.center.y - geo.size.height / 2
+                                    )
+                                    .onLongPressGesture(minimumDuration: 0.35) {
+                                        beginQuickCrop()
+                                    }
+                                    .onTapGesture(count: 2) {
+                                        resetStageZoom()
+                                    }
+                                    .help("長按編輯剪裁")
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.top, 60)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .scaleEffect(stageZoomScale)
+                        .offset(stageZoomOffset)
+                        .simultaneousGesture(stageZoomGesture)
+                        .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomScale)
+                        .animation(isStageZoomed ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: stageZoomOffset)
+                    }
+                }
+
+                if isQuickCropping {
+                    HStack(spacing: 12) {
+                        Image(systemName: "crop")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("拖曳移動或雙指縮放相片裁切，連按兩下套用")
+                            .font(.subheadline.weight(.medium))
+
+                        Spacer()
+
+                        Button("取消 (Esc)") {
+                            cancelQuickCrop()
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.secondary.opacity(0.2), in: Capsule())
+
+                        Button("完成 (Return)") {
+                            confirmQuickCrop()
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 440)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 #if os(macOS)
-                if isBatchMode {
+                if isBatchMode, !isQuickCropping {
                     HStack {
                         if currentBatchIndex > 0 {
                             Button {
@@ -464,36 +694,106 @@ public struct QuickImportView: View {
                 #endif
             }
             #if os(macOS)
+            .macTrackpadGestures(
+                isZoomed: { isStageZoomed },
+                onPan: { delta in
+                    guard !isQuickCropping else { return }
+                    stageZoomOffset = CGSize(
+                        width: stageZoomOffset.width + delta.width,
+                        height: stageZoomOffset.height + delta.height
+                    )
+                    stageBaseOffset = stageZoomOffset
+                },
+                onSwipe: { direction in
+                    guard !isQuickCropping else { return }
+                    if isBatchMode {
+                        if direction == .previous, currentBatchIndex > 0 {
+                            switchToBatchPhoto(index: currentBatchIndex - 1)
+                        } else if direction == .next, currentBatchIndex + 1 < batchEntries.count {
+                            switchToBatchPhoto(index: currentBatchIndex + 1)
+                        }
+                    }
+                },
+                onSmartZoom: { anchor in
+                    guard !isQuickCropping else { return }
+                    smartZoomStage(anchor: anchor)
+                }
+            )
+            .macGrabCursor(
+                isGrabbable: isStageZoomed && !isQuickCropping,
+                isDragging: isStagePanning
+            )
             .onHover { isHoveringStage = $0 }
             #endif
         }
     }
-    
+
     // MARK: - 自由平移與縮放手勢（雙指放大 + 自由拖曳）
     private var stageZoomGesture: some Gesture {
         SimultaneousGesture(
             MagnificationGesture()
                 .onChanged { val in
+                    guard !isQuickCropping else { return }
                     let delta = val
                     let newScale = stageBaseScale * delta
-                    stageZoomScale = min(max(newScale, 0.5), 5.0)
+                    #if os(macOS)
+                    let maxScale: CGFloat = 8.0
+                    #else
+                    let maxScale: CGFloat = 5.0
+                    #endif
+                    stageZoomScale = min(max(newScale, 0.4), maxScale)
                 }
                 .onEnded { _ in
+                    guard !isQuickCropping else { return }
                     stageBaseScale = stageZoomScale
                 },
             DragGesture(minimumDistance: 1)
                 .onChanged { val in
-                    stageZoomOffset = CGSize(
-                        width: stageBaseOffset.width + val.translation.width,
-                        height: stageBaseOffset.height + val.translation.height
-                    )
+                    guard !isQuickCropping else { return }
+                    #if os(macOS)
+                    if isStageZoomed {
+                        isStagePanning = true
+                    }
+                    #endif
+                    if isStageZoomed {
+                        stageZoomOffset = CGSize(
+                            width: stageBaseOffset.width + val.translation.width,
+                            height: stageBaseOffset.height + val.translation.height
+                        )
+                    }
                 }
                 .onEnded { _ in
-                    stageBaseOffset = stageZoomOffset
+                    guard !isQuickCropping else { return }
+                    #if os(macOS)
+                    isStagePanning = false
+                    #endif
+                    if isStageZoomed {
+                        stageBaseOffset = stageZoomOffset
+                    }
                 }
         )
     }
-    
+
+    #if os(macOS)
+    private func smartZoomStage(anchor: CGSize) {
+        let target: CGFloat = (stageZoomScale > 1.05 || stageZoomScale < 0.95) ? 1.0 : 2.0
+        let offset = target <= 1.0001
+            ? CGSize.zero
+            : StageTransform.offsetKeepingAnchor(
+                anchor: anchor,
+                oldScale: stageZoomScale,
+                newScale: target,
+                offset: stageZoomOffset
+            )
+        withAnimation(.easeOut(duration: 0.2)) {
+            stageZoomScale = target
+            stageBaseScale = target
+            stageZoomOffset = offset
+            stageBaseOffset = offset
+        }
+    }
+    #endif
+
     private func resetStageZoom() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             if stageZoomScale != 1.0 || stageZoomOffset != .zero {
@@ -506,6 +806,126 @@ public struct QuickImportView: View {
                 stageBaseScale = 2.0
             }
         }
+    }
+
+    private func cropDragGesture(scene: FrameScene, scaleFactor: CGFloat) -> some Gesture {
+        DragGesture()
+            .onChanged { val in
+                guard isQuickCropping else { return }
+                if dragStartCrop == nil {
+                    dragStartCrop = currentCrop
+                }
+                guard let base = dragStartCrop else { return }
+
+                let panInPixels = CGPoint(
+                    x: val.translation.width / scaleFactor,
+                    y: val.translation.height / scaleFactor
+                )
+                let photoSize = CGSize(width: activeSourceImage.width, height: activeSourceImage.height)
+                let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
+                let updated = invertCropTransform(
+                    currentCrop: CropTransform(scale: currentCrop.scale, offsetX: base.offsetX, offsetY: base.offsetY),
+                    display: scene.display,
+                    pixelAspect: pixelAspect,
+                    panTranslation: panInPixels,
+                    pinchFactor: 1.0
+                )
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    currentCrop.offsetX = updated.offsetX
+                    currentCrop.offsetY = updated.offsetY
+                }
+            }
+            .onEnded { _ in
+                dragStartCrop = nil
+            }
+    }
+
+    private func cropPinchGesture(scene: FrameScene) -> some Gesture {
+        MagnificationGesture()
+            .onChanged { val in
+                guard isQuickCropping else { return }
+                if pinchStartCrop == nil {
+                    pinchStartCrop = currentCrop
+                }
+                guard let base = pinchStartCrop else { return }
+
+                let photoSize = CGSize(width: activeSourceImage.width, height: activeSourceImage.height)
+                let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
+                let updated = invertCropTransform(
+                    currentCrop: CropTransform(scale: base.scale, offsetX: currentCrop.offsetX, offsetY: currentCrop.offsetY),
+                    display: scene.display,
+                    pixelAspect: pixelAspect,
+                    panTranslation: .zero,
+                    pinchFactor: val
+                )
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    currentCrop.scale = updated.scale
+                    currentCrop.offsetX = updated.offsetX
+                    currentCrop.offsetY = updated.offsetY
+                }
+            }
+            .onEnded { _ in
+                pinchStartCrop = nil
+            }
+    }
+
+    #if os(macOS)
+    private func toggleFullScreen() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            isFullScreen.toggle()
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            let targetWindow = window.sheetParent ?? window
+            let isNativeFS = targetWindow.styleMask.contains(.fullScreen)
+            if isFullScreen != isNativeFS {
+                targetWindow.toggleFullScreen(nil)
+            }
+        }
+    }
+    #endif
+
+    private var currentCrop: CropTransform {
+        get { crops[currentBatchIndex] ?? .identity }
+        nonmutating set { crops[currentBatchIndex] = newValue }
+    }
+
+    private func beginQuickCrop() {
+        guard !isQuickCropping, !selectedPresetItem.isOriginal, selectedPresetItem.document != nil else { return }
+        quickCropCheckpoint = currentCrop
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            stageZoomScale = 1.0
+            stageBaseScale = 1.0
+            stageZoomOffset = .zero
+            stageBaseOffset = .zero
+        }
+        isQuickCropping = true
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    private func confirmQuickCrop() {
+        guard isQuickCropping else { return }
+        quickCropCheckpoint = nil
+        isQuickCropping = false
+        renderCurrentPreview()
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+    }
+
+    private func cancelQuickCrop() {
+        guard isQuickCropping else { return }
+        if let checkpoint = quickCropCheckpoint {
+            currentCrop = checkpoint
+        }
+        quickCropCheckpoint = nil
+        isQuickCropping = false
+        renderCurrentPreview()
     }
     
     // MARK: - 多張批次模板小圖選擇列（置於深灰區域）
@@ -620,7 +1040,8 @@ public struct QuickImportView: View {
     // MARK: - 預設縮圖卡片（包含長按 ContextMenu 查看匯出設定；無白邊內距，長邊剛好吻合外框）
     @ViewBuilder
     private func presetThumbnailCard(_ preset: QuickImportPresetItem) -> some View {
-        let isSelected = selectedPresetItem.id == preset.id
+        let isSelected = selectedPresetIDs.contains(preset.id) || (selectedPresetIDs.isEmpty && selectedPresetItem.id == preset.id)
+        let isPreviewing = selectedPresetItem.id == preset.id
         let maxEdge = Self.templateThumbnailMaxEdge(isBatchMode: isBatchMode)
         let cornerRadius = min(8.0, max(4.0, (maxEdge * 0.1).rounded()))
         let borderWidth: CGFloat = isSelected ? (maxEdge <= 44 ? 1.8 : 2.2) : 0.75
@@ -628,10 +1049,15 @@ public struct QuickImportView: View {
         let labelFontSize: CGFloat = (isBatchMode && maxEdge <= 44) ? 10 : 11
 
         Button {
-            selectPreset(preset)
+            #if os(macOS)
+            let isShiftPressed = NSEvent.modifierFlags.contains(.shift)
+            #else
+            let isShiftPressed = false
+            #endif
+            handlePresetClick(preset, isShiftPressed: isShiftPressed)
         } label: {
             VStack(spacing: isBatchMode ? 4 : 6) {
-                ZStack {
+                ZStack(alignment: .topTrailing) {
                     if let thumb = thumbnailCache[preset.id] {
                         let fittedSize = QuickImportRendering.fittedThumbnailSize(
                             pixelSize: CGSize(width: thumb.width, height: thumb.height),
@@ -660,6 +1086,18 @@ public struct QuickImportView: View {
                                 ProgressView()
                                     .controlSize(maxEdge <= 44 ? .mini : .small)
                             }
+                    }
+
+                    if selectedPresetIDs.count > 1 && isSelected {
+                        ZStack {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 16, height: 16)
+                            Image(systemName: isPreviewing ? "eye.fill" : "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(3)
                     }
                 }
                 .frame(minWidth: slotMinWidth, minHeight: maxEdge, maxHeight: maxEdge)
@@ -705,6 +1143,9 @@ public struct QuickImportView: View {
     // MARK: - 切換相片
     private func switchToBatchPhoto(index: Int) {
         guard index >= 0, index < batchEntries.count, index != currentBatchIndex else { return }
+        if isQuickCropping {
+            confirmQuickCrop()
+        }
         currentBatchIndex = index
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             stageZoomScale = 1.0
@@ -717,6 +1158,9 @@ public struct QuickImportView: View {
     
     // MARK: - 切換預設與雙階段漸進式渲染邏輯
     private func selectPreset(_ preset: QuickImportPresetItem) {
+        if isQuickCropping {
+            confirmQuickCrop()
+        }
         selectedPresetItem = preset
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             stageZoomScale = 1.0
@@ -726,11 +1170,32 @@ public struct QuickImportView: View {
         }
         renderCurrentPreview()
     }
+
+    private func handlePresetClick(_ preset: QuickImportPresetItem, isShiftPressed: Bool) {
+        let currentState = QuickImportMultiPresetSelection.State(
+            primaryPresetID: selectedPresetItem.id,
+            selectedPresetIDs: selectedPresetIDs.isEmpty ? [selectedPresetItem.id] : selectedPresetIDs
+        )
+        let newState = QuickImportMultiPresetSelection.handleSelection(
+            current: currentState,
+            clickedID: preset.id,
+            isShiftPressed: isShiftPressed
+        )
+        selectedPresetIDs = newState.selectedPresetIDs
+        if newState.primaryPresetID != selectedPresetItem.id {
+            if let newPrimary = availablePresets.first(where: { $0.id == newState.primaryPresetID }) {
+                selectPreset(newPrimary)
+            } else if newState.primaryPresetID == QuickImportPresetItem.original.id {
+                selectPreset(.original)
+            }
+        }
+    }
     
     private func renderCurrentPreview() {
         grainTask?.cancel()
         let photo = activeSourceImage
         let exif = activeExif
+        let crop = currentCrop
         
         if selectedPresetItem.isOriginal {
             previewImages = [photo]
@@ -748,7 +1213,8 @@ public struct QuickImportView: View {
         previewImages = QuickImportRendering.fastSlices(
             document: doc,
             photo: photo,
-            exif: exif
+            exif: exif,
+            crop: crop
         )
         
         // 階段 2：若有開啟噪點，啟動背景任務計算，完成後平滑替換且絕不重設縮放位置
@@ -759,7 +1225,8 @@ public struct QuickImportView: View {
                 let grainedSlices = QuickImportRendering.slices(
                     document: doc,
                     photo: photo,
-                    exif: exif
+                    exif: exif,
+                    crop: crop
                 )
                 
                 if !Task.isCancelled {
@@ -841,138 +1308,191 @@ public struct QuickImportView: View {
         let exif = activeExif
         let originalMeta = activeOriginalMetadata
         let filename = activeSourceFilename
-        let slices: [CGImage]
-        if selectedPresetItem.isOriginal {
-            slices = [photo]
-        } else if let doc = selectedPresetItem.document {
-            if isCalculatingGrain || previewImages.isEmpty {
-                slices = QuickImportRendering.slices(document: doc, photo: photo, exif: exif)
+        let currentCropTransform = currentCrop
+
+        let presetsToExport: [QuickImportPresetItem] = {
+            let matched = availablePresets.filter { selectedPresetIDs.contains($0.id) }
+            let all = selectedPresetIDs.contains(QuickImportPresetItem.original.id) ? [.original] + matched : matched
+            return all.isEmpty ? [selectedPresetItem] : all
+        }()
+
+        let isMultiTemplate = presetsToExport.count > 1
+        var allWrittenURLs: [URL] = []
+
+        for preset in presetsToExport {
+            let slices: [CGImage]
+            if preset.isOriginal {
+                slices = [photo]
+            } else if let doc = preset.document {
+                if isCalculatingGrain || (previewImages.isEmpty && preset.id == selectedPresetItem.id) {
+                    slices = QuickImportRendering.slices(document: doc, photo: photo, exif: exif, crop: currentCropTransform)
+                } else if preset.id == selectedPresetItem.id {
+                    slices = previewImages
+                } else {
+                    slices = QuickImportRendering.slices(document: doc, photo: photo, exif: exif, crop: currentCropTransform)
+                }
             } else {
-                slices = previewImages
+                slices = [photo]
             }
-        } else {
-            slices = [photo]
+            guard let firstSlice = slices.first else { continue }
+
+            let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
+
+            #if os(macOS)
+            let fullData: Data? = (policy == .fullImage)
+                ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
+                : nil
+            #else
+            let urls = slices.compactMap { image in
+                try? ExportShareService.writeShareJPEG(image: image, exif: exif, originalMetadata: originalMeta)
+            }
+            guard let firstURL = urls.first else { continue }
+            exportItems.append(contentsOf: urls)
+            let fullData: Data? = (policy == .fullImage)
+                ? ((try? Data(contentsOf: firstURL)) ?? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9))
+                : nil
+            #endif
+
+            let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
+            let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
+            let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+
+            let baseTitle = exif.cameraDisplayString.isEmpty ? "快速導出" : exif.cameraDisplayString
+            let recordTitle = isMultiTemplate ? "\(baseTitle) (\(preset.name))" : baseTitle
+
+            let record = Self.makeExportedArtworkRecord(
+                title: recordTitle,
+                storagePolicy: policy,
+                assetLocalIdentifier: activeAssetLocalIdentifier,
+                thumbnailData: thumbData,
+                previewImageData: previewData,
+                exportedImageData: fullData,
+                sourceImageData: sourceData,
+                document: preset.document,
+                exif: exif,
+                originalMetadata: originalMeta,
+                sourceFilename: filename
+            )
+            modelContext.insert(record)
+
+            #if os(macOS)
+            let fallbackName = exif.cameraDisplayString.isEmpty ? "PureAspectFrame" : exif.cameraDisplayString
+            let (targetSourceFilename, targetBaseFilename) = isMultiTemplate
+                ? QuickImportExportNaming.appendPresetName(
+                    sourceFilename: filename,
+                    fallbackBaseFilename: fallbackName,
+                    presetName: preset.name
+                )
+                : (filename, fallbackName)
+
+            let written = ExportDirectoryService.shared.saveExportedImages(
+                slices,
+                exif: exif,
+                originalMetadata: originalMeta,
+                sourceFilename: targetSourceFilename,
+                baseFilename: targetBaseFilename
+            )
+            allWrittenURLs.append(contentsOf: written)
+            #endif
         }
-        guard let firstSlice = slices.first else { return }
 
-        let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
-
-        #if os(macOS)
-        let fullData: Data? = (policy == .fullImage)
-            ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
-            : nil
-        #else
-        let urls = slices.compactMap { image in
-            try? ExportShareService.writeShareJPEG(image: image, exif: exif, originalMetadata: originalMeta)
-        }
-        guard let firstURL = urls.first else { return }
-        exportItems = urls
-        let fullData: Data? = (policy == .fullImage)
-            ? ((try? Data(contentsOf: firstURL)) ?? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9))
-            : nil
-        #endif
-
-        let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
-        let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
-        let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
-
-        let record = Self.makeExportedArtworkRecord(
-            title: exif.cameraDisplayString.isEmpty ? "快速導出" : exif.cameraDisplayString,
-            storagePolicy: policy,
-            assetLocalIdentifier: activeAssetLocalIdentifier,
-            thumbnailData: thumbData,
-            previewImageData: previewData,
-            exportedImageData: fullData,
-            sourceImageData: sourceData,
-            document: selectedPresetItem.document,
-            exif: exif,
-            originalMetadata: originalMeta,
-            sourceFilename: filename
-        )
-        modelContext.insert(record)
         try? modelContext.save()
 
         #if os(macOS)
-        let fallbackName = exif.cameraDisplayString.isEmpty ? "PureAspectFrame" : exif.cameraDisplayString
-        let written = ExportDirectoryService.shared.saveExportedImages(
-            slices,
-            exif: exif,
-            originalMetadata: originalMeta,
-            sourceFilename: filename,
-            baseFilename: fallbackName
-        )
-        if !written.isEmpty {
-            ExportDirectoryService.shared.revealInFinder(urls: written)
+        if !allWrittenURLs.isEmpty {
+            ExportDirectoryService.shared.revealInFinder(urls: allWrittenURLs)
         }
+        // 1. enter 導出後，視窗關閉
+        dismiss()
         #else
         showingShareSheet = true
         #endif
     }
 
     private func performBatchExport() {
+        let presetsToExport: [QuickImportPresetItem] = {
+            let matched = availablePresets.filter { selectedPresetIDs.contains($0.id) }
+            let all = selectedPresetIDs.contains(QuickImportPresetItem.original.id) ? [.original] + matched : matched
+            return all.isEmpty ? [selectedPresetItem] : all
+        }()
+
+        let isMultiTemplate = presetsToExport.count > 1
         var exportItemsToSave: [ExportDirectoryService.ExportItem] = []
         var iosShareURLs: [URL] = []
-        let doc = selectedPresetItem.document
         let policy = StoragePolicy(rawValue: defaultStoragePolicyRaw) ?? StoragePolicy.currentDefault()
         let batchID = UUID()
 
-        for entry in batchEntries {
+        for (index, entry) in batchEntries.enumerated() {
             guard let photo = entry.cgImage else { continue }
             let exif = entry.exif
-            let slices: [CGImage]
-            if selectedPresetItem.isOriginal || doc == nil {
-                slices = [photo]
-            } else {
-                slices = QuickImportRendering.slices(document: doc!, photo: photo, exif: exif)
-            }
+            let entryCrop = crops[index] ?? .identity
 
-            let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
-            exportItemsToSave.append(
-                ExportDirectoryService.ExportItem(
-                    slices: slices,
-                    exif: exif,
-                    originalMetadata: entry.originalMetadata,
-                    sourceFilename: entry.sourceFilename,
-                    fallbackBaseFilename: displayTitle
-                )
-            )
-
-            #if !os(macOS)
-            for slice in slices {
-                if let url = try? ExportShareService.writeShareJPEG(
-                    image: slice,
-                    exif: exif,
-                    originalMetadata: entry.originalMetadata
-                ) {
-                    iosShareURLs.append(url)
+            for preset in presetsToExport {
+                let doc = preset.document
+                let slices: [CGImage]
+                if preset.isOriginal || doc == nil {
+                    slices = [photo]
+                } else {
+                    slices = QuickImportRendering.slices(document: doc!, photo: photo, exif: exif, crop: entryCrop)
                 }
-            }
-            #endif
 
-            // 寫入 ArtworkRecord（依設定預設儲存策略決定是否保存完整輸出圖片）
-            if let firstSlice = slices.first {
-                let fullData: Data? = (policy == .fullImage)
-                    ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
-                    : nil
-                let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
-                let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
-                let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+                let displayTitle = (exif?.cameraDisplayString.isEmpty ?? true) ? "批次快速導出" : (exif?.cameraDisplayString ?? "批次快速導出")
+                let (targetSourceFilename, targetBaseFilename) = isMultiTemplate
+                    ? QuickImportExportNaming.appendPresetName(
+                        sourceFilename: entry.sourceFilename,
+                        fallbackBaseFilename: displayTitle,
+                        presetName: preset.name
+                    )
+                    : (entry.sourceFilename, displayTitle)
 
-                let record = Self.makeExportedArtworkRecord(
-                    title: displayTitle,
-                    storagePolicy: policy,
-                    assetLocalIdentifier: entry.assetLocalIdentifier,
-                    thumbnailData: thumbData,
-                    previewImageData: previewData,
-                    exportedImageData: fullData,
-                    sourceImageData: sourceData,
-                    document: doc,
-                    exif: exif,
-                    originalMetadata: entry.originalMetadata,
-                    sourceFilename: entry.sourceFilename,
-                    batchID: batchID
+                exportItemsToSave.append(
+                    ExportDirectoryService.ExportItem(
+                        slices: slices,
+                        exif: exif,
+                        originalMetadata: entry.originalMetadata,
+                        sourceFilename: targetSourceFilename,
+                        fallbackBaseFilename: targetBaseFilename
+                    )
                 )
-                modelContext.insert(record)
+
+                #if !os(macOS)
+                for slice in slices {
+                    if let url = try? ExportShareService.writeShareJPEG(
+                        image: slice,
+                        exif: exif,
+                        originalMetadata: entry.originalMetadata
+                    ) {
+                        iosShareURLs.append(url)
+                    }
+                }
+                #endif
+
+                // 寫入 ArtworkRecord（依設定預設儲存策略決定是否保存完整輸出圖片）
+                if let firstSlice = slices.first {
+                    let fullData: Data? = (policy == .fullImage)
+                        ? ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 3840, compressionQuality: 0.9)
+                        : nil
+                    let sourceData = ArtworkImageCacheService.makeJPEG(from: photo, maxDimension: 2560, compressionQuality: 0.85)
+                    let thumbData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 512, compressionQuality: 0.8) ?? fullData
+                    let previewData = ArtworkImageCacheService.makeJPEG(from: firstSlice, maxDimension: 2048, compressionQuality: 0.85) ?? fullData
+
+                    let recordTitle = isMultiTemplate ? "\(displayTitle) (\(preset.name))" : displayTitle
+                    let record = Self.makeExportedArtworkRecord(
+                        title: recordTitle,
+                        storagePolicy: policy,
+                        assetLocalIdentifier: entry.assetLocalIdentifier,
+                        thumbnailData: thumbData,
+                        previewImageData: previewData,
+                        exportedImageData: fullData,
+                        sourceImageData: sourceData,
+                        document: doc,
+                        exif: exif,
+                        originalMetadata: entry.originalMetadata,
+                        sourceFilename: entry.sourceFilename,
+                        batchID: batchID
+                    )
+                    modelContext.insert(record)
+                }
             }
         }
         try? modelContext.save()
@@ -982,6 +1502,8 @@ public struct QuickImportView: View {
         if !written.isEmpty {
             ExportDirectoryService.shared.revealInFinder(urls: written)
         }
+        // 1. enter 導出後，視窗關閉
+        dismiss()
         #else
         if !iosShareURLs.isEmpty {
             exportItems = iosShareURLs
@@ -996,10 +1518,13 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
     let canPrevious: Bool
     let canNext: Bool
     let showingFullEditor: Bool
+    let isCropping: Bool
     let onPrevious: () -> Void
     let onNext: () -> Void
     let onExport: () -> Void
     let onDismiss: () -> Void
+    let onConfirmCrop: () -> Void
+    let onCancelCrop: () -> Void
 
     #if os(macOS)
     @FocusState private var isFocused: Bool
@@ -1020,22 +1545,30 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
                 }
             }
             .onKeyPress(.leftArrow) {
-                guard !showingFullEditor, isBatchMode, canPrevious else { return .ignored }
+                guard !showingFullEditor, !isCropping, isBatchMode, canPrevious else { return .ignored }
                 onPrevious()
                 return .handled
             }
             .onKeyPress(.rightArrow) {
-                guard !showingFullEditor, isBatchMode, canNext else { return .ignored }
+                guard !showingFullEditor, !isCropping, isBatchMode, canNext else { return .ignored }
                 onNext()
                 return .handled
             }
             .onKeyPress(.return) {
                 guard !showingFullEditor else { return .ignored }
+                if isCropping {
+                    onConfirmCrop()
+                    return .handled
+                }
                 onExport()
                 return .handled
             }
             .onKeyPress(.escape) {
                 guard !showingFullEditor else { return .ignored }
+                if isCropping {
+                    onCancelCrop()
+                    return .handled
+                }
                 onDismiss()
                 return .handled
             }

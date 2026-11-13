@@ -292,4 +292,96 @@ struct MacStageGestureTests {
         #expect(TemplateReorderResolver.clampedTranslationY(proposed: 200, rowFrame: frames[0], listBounds: listBounds) == 100)
         #expect(TemplateReorderResolver.clampedTranslationY(proposed: -200, rowFrame: frames[2], listBounds: listBounds) == -100)
     }
+
+    @Test func testQuickImportMultiPresetSelectionShiftClickRules() {
+        let initial = QuickImportMultiPresetSelection.State(primaryPresetID: "presetA")
+        #expect(initial.primaryPresetID == "presetA")
+        #expect(initial.selectedPresetIDs == ["presetA"])
+
+        // 1. Shift+點選第二個模板：至多選取 2 個，預覽維持原本模板 A
+        let step1 = QuickImportMultiPresetSelection.handleSelection(
+            current: initial,
+            clickedID: "presetB",
+            isShiftPressed: true
+        )
+        #expect(step1.primaryPresetID == "presetA")
+        #expect(step1.selectedPresetIDs == ["presetA", "presetB"])
+
+        // 2. 再次 Shift+點選第三個模板：替換第二個，清單仍維持 2 個，預覽仍維持原本模板 A
+        let step2 = QuickImportMultiPresetSelection.handleSelection(
+            current: step1,
+            clickedID: "presetC",
+            isShiftPressed: true
+        )
+        #expect(step2.primaryPresetID == "presetA")
+        #expect(step2.selectedPresetIDs == ["presetA", "presetC"])
+
+        // 3. Shift+點選目前已選中的第二個模板：反選取消，剩餘 1 個
+        let step3 = QuickImportMultiPresetSelection.handleSelection(
+            current: step2,
+            clickedID: "presetC",
+            isShiftPressed: true
+        )
+        #expect(step3.primaryPresetID == "presetA")
+        #expect(step3.selectedPresetIDs == ["presetA"])
+
+        // 4. 當選取 2 個時，Shift+點選主要預覽模板 A：A 被取消，主要預覽自動移轉給剩餘的 C
+        let step4 = QuickImportMultiPresetSelection.handleSelection(
+            current: step2,
+            clickedID: "presetA",
+            isShiftPressed: true
+        )
+        #expect(step4.primaryPresetID == "presetC")
+        #expect(step4.selectedPresetIDs == ["presetC"])
+
+        // 5. 普通點選（非 Shift）：重設為單選，並切換主要預覽
+        let normal = QuickImportMultiPresetSelection.handleSelection(
+            current: step2,
+            clickedID: "presetB",
+            isShiftPressed: false
+        )
+        #expect(normal.primaryPresetID == "presetB")
+        #expect(normal.selectedPresetIDs == ["presetB"])
+    }
+
+    @Test func testQuickImportExportNamingAppendPresetName() {
+        // 1. 有原始檔名與副檔名
+        let (name1, base1) = QuickImportExportNaming.appendPresetName(
+            sourceFilename: "/Users/test/Pictures/DSC01234.JPG",
+            fallbackBaseFilename: "PureAspectFrame",
+            presetName: "0.5-noise"
+        )
+        #expect(name1 == "DSC01234_0.5-noise.JPG")
+        #expect(base1 == "PureAspectFrame_0.5-noise")
+
+        // 2. 無原始檔名（由相機資訊組成的 fallback，注意冒號被安全替換為底線）
+        let (name2, base2) = QuickImportExportNaming.appendPresetName(
+            sourceFilename: nil,
+            fallbackBaseFilename: "Sony ILCE-7M4",
+            presetName: "1:1 白邊"
+        )
+        #expect(name2 == nil)
+        #expect(base2 == "Sony ILCE-7M4_1_1 白邊")
+
+        // 3. 模板名稱包含非法字元（如 / 與 :）自動安全過濾
+        let (name3, base3) = QuickImportExportNaming.appendPresetName(
+            sourceFilename: "photo.png",
+            fallbackBaseFilename: "PureAspectFrame",
+            presetName: "16:9/電影"
+        )
+        #expect(name3 == "photo_16_9_電影.png")
+        #expect(base3 == "PureAspectFrame_16_9_電影")
+    }
+
+    @Test func testQuickImportRenderingCropSupport() {
+        let photo = DemoImageProvider.makeDemoImage()
+        let doc = FrameDocument()
+        let crop = CropTransform(scale: 2.0, offsetX: 0.1, offsetY: -0.1)
+
+        let fastSlices = QuickImportRendering.fastSlices(document: doc, photo: photo, exif: nil, crop: crop)
+        #expect(!fastSlices.isEmpty)
+
+        let slices = QuickImportRendering.slices(document: doc, photo: photo, exif: nil, crop: crop)
+        #expect(!slices.isEmpty)
+    }
 }

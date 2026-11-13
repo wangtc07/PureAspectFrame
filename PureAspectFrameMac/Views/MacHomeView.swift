@@ -65,6 +65,7 @@ public struct MacHomeView: View {
     @State private var previewingArtwork: ArtworkRecord?
     @State private var infoArtwork: ArtworkRecord?
     @State private var quickImportPayload: QuickImportPayload?
+    @State private var isQuickExportFullScreen: Bool = false
     @State private var showingQuickImportTemplatePicker: Bool = false
     @State private var showingSettings: Bool = false
     @State private var showingShareSheet: Bool = false
@@ -168,12 +169,21 @@ public struct MacHomeView: View {
             QuickImportView(
                 entries: payload.entries,
                 initialPreset: payload.preset,
+                isFullScreen: $isQuickExportFullScreen,
                 onOpenFullEditor: { session in
                     quickImportPayload = nil
                     activeEditSession = session
                 }
             )
-            .frame(width: quickSheetSize.width, height: quickSheetSize.height)
+            .frame(
+                width: isQuickExportFullScreen ? max(540, windowContentSize.width) : quickSheetSize.width,
+                height: isQuickExportFullScreen ? max(460, windowContentSize.height) : quickSheetSize.height
+            )
+        }
+        .onChange(of: quickImportPayload == nil) { _, isNil in
+            if isNil {
+                isQuickExportFullScreen = false
+            }
         }
         .sheet(isPresented: $showingQuickImportTemplatePicker) {
             MacQuickImportTemplatePickerView { selectedPreset in

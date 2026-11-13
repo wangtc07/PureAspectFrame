@@ -173,12 +173,17 @@ public nonisolated enum QuickImportRendering {
     }
 
     /// 快速切片預覽（僅渲染幾何裁切與白框／底欄，略過耗時的膠片噪點計算，保證秒開秒換）
-    public static func fastSlices(document: FrameDocument, photo: CGImage, exif: ExifMetadata?) -> [CGImage] {
+    public static func fastSlices(
+        document: FrameDocument,
+        photo: CGImage,
+        exif: ExifMetadata?,
+        crop: CropTransform = .identity
+    ) -> [CGImage] {
         let size = CGSize(width: photo.width, height: photo.height)
         let scene = FrameScene(
             document: document,
             photoPixelSize: size,
-            crop: .identity,
+            crop: crop,
             pixels: PhotoFinish.pixels(document: document, photoPixelSize: size),
             exif: exif
         )
@@ -186,8 +191,13 @@ public nonisolated enum QuickImportRendering {
     }
 
     /// 完整成品切片（包含膠片顆粒計算）
-    public static func slices(document: FrameDocument, photo: CGImage, exif: ExifMetadata?) -> [CGImage] {
-        PhotoFinish.slices(document: document, photo: photo, crop: .identity, exif: exif)
+    public static func slices(
+        document: FrameDocument,
+        photo: CGImage,
+        exif: ExifMetadata?,
+        crop: CropTransform = .identity
+    ) -> [CGImage] {
+        PhotoFinish.slices(document: document, photo: photo, crop: crop, exif: exif)
     }
 
     /// 產生用於下方膠卷列的極速幾何小縮圖（長邊限制 160px，~1ms 渲染完畢）
@@ -298,5 +308,73 @@ public nonisolated enum QuickImportRendering {
             return nil
         }
         return ArtworkImageCacheService.makeJPEG(from: rendered, maxDimension: maxDimension, compressionQuality: 0.85)
+    }
+}
+
+// MARK: - 快速導出多模板選擇管理器
+public enum QuickImportMultiPresetSelection {
+    public struct State: Equatable, Sendable {
+        public var primaryPresetID: String
+        public var selectedPresetIDs: [String]
+
+        public init(primaryPresetID: String, selectedPresetIDs: [String]? = nil) {
+            self.primaryPresetID = primaryPresetID
+            self.selectedPresetIDs = selectedPresetIDs ?? [primaryPresetID]
+        }
+    }
+
+    /// 處理模板點選事件：支援普通點選（單選且切換預覽）與 Shift+點選（多選至多 2 個，預覽維持原狀）
+    public static func handleSelection(
+        current: State,
+        clickedID: String,
+        isShiftPressed: Bool
+    ) -> State {
+        if isShiftPressed {
+            var selected = current.selectedPresetIDs
+            if selected.contains(clickedID) {
+                if selected.count > 1 {
+                    selected.removeAll { $0 == clickedID }
+                    let primary = (current.primaryPresetID == clickedID) ? (selected.first ?? clickedID) : current.primaryPresetID
+                    return State(primaryPresetID: primary, selectedPresetIDs: selected)
+                } else {
+                    return current
+                }
+            } else {
+                if selected.count >= 2 {
+                    selected = [selected[0], clickedID]
+                } else {
+                    selected.append(clickedID)
+                }
+                return State(primaryPresetID: current.primaryPresetID, selectedPresetIDs: selected)
+            }
+        } else {
+            return State(primaryPresetID: clickedID, selectedPresetIDs: [clickedID])
+        }
+    }
+}
+
+// MARK: - 快速導出檔名格式化器
+public enum QuickImportExportNaming {
+    /// 依模板名稱產生附加後綴之檔名（用於多模板同時導出時區隔檔案）
+    public static func appendPresetName(
+        sourceFilename: String?,
+        fallbackBaseFilename: String,
+        presetName: String
+    ) -> (sourceFilename: String?, fallbackBaseFilename: String) {
+        let safePresetName = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+        guard !safePresetName.isEmpty else {
+            return (sourceFilename, fallbackBaseFilename)
+        }
+        if let raw = sourceFilename?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let lastComponent = (raw as NSString).lastPathComponent
+            let ext = (lastComponent as NSString).pathExtension
+            let stem = (lastComponent as NSString).deletingPathExtension
+            let newFilename = ext.isEmpty ? "\(stem)_\(safePresetName)" : "\(stem)_\(safePresetName).\(ext)"
+            return (newFilename, "\(fallbackBaseFilename)_\(safePresetName)")
+        } else {
+            return (nil, "\(fallbackBaseFilename)_\(safePresetName)")
+        }
     }
 }
