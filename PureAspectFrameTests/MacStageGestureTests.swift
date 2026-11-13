@@ -384,4 +384,23 @@ struct MacStageGestureTests {
         let slices = QuickImportRendering.slices(document: doc, photo: photo, exif: nil, crop: crop)
         #expect(!slices.isEmpty)
     }
+
+    @Test func testArtworkDetailContentLayoutMetricsAvoidsBottomCover() {
+        let viewport = CGSize(width: 1040, height: 760)
+        // 1. Chrome 顯示時：保留頂部 (54) 與底部 (130)，中心微幅向上偏移，確保畫布不被底部按鈕遮蓋
+        let visibleMetrics = ArtworkDetailPreviewView.contentLayoutMetrics(viewportSize: viewport, isChromeHidden: false)
+        #expect(abs(visibleMetrics.maxSize.height - CGFloat(760 - 184)) < 0.001)
+        #expect(abs(visibleMetrics.yOffset - CGFloat(-38)) < 0.001)
+
+        // 2. 滿版 / Chrome 隱藏時：完全填滿 viewport，無垂直偏移
+        let hiddenMetrics = ArtworkDetailPreviewView.contentLayoutMetrics(viewportSize: viewport, isChromeHidden: true)
+        #expect(abs(hiddenMetrics.maxSize.height - CGFloat(760)) < 0.001)
+        #expect(abs(hiddenMetrics.yOffset - CGFloat(0)) < 0.001)
+    }
+
+    @Test func testEscActionResolvesFullScreenBeforeDismiss() {
+        #expect(QuickImportView.resolveEscAction(isCropping: true, isFullScreen: true) == .cancelCrop)
+        #expect(QuickImportView.resolveEscAction(isCropping: false, isFullScreen: true) == .exitFullScreen)
+        #expect(QuickImportView.resolveEscAction(isCropping: false, isFullScreen: false) == .dismiss)
+    }
 }

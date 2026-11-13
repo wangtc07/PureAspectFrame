@@ -66,6 +66,7 @@ public struct MacHomeView: View {
     @State private var infoArtwork: ArtworkRecord?
     @State private var quickImportPayload: QuickImportPayload?
     @State private var isQuickExportFullScreen: Bool = false
+    @State private var isPreviewFullScreen: Bool = false
     @State private var showingQuickImportTemplatePicker: Bool = false
     @State private var showingSettings: Bool = false
     @State private var showingShareSheet: Bool = false
@@ -193,17 +194,31 @@ public struct MacHomeView: View {
         .sheet(item: $previewingArtwork) { record in
             ArtworkDetailPreviewView(
                 record: record,
-                onDismiss: { previewingArtwork = nil },
+                isFullScreen: $isPreviewFullScreen,
+                onDismiss: {
+                    isPreviewFullScreen = false
+                    previewingArtwork = nil
+                },
                 onOpenEditor: { session, _ in
+                    isPreviewFullScreen = false
                     previewingArtwork = nil
                     activeEditSession = session
                 },
                 onDelete: { target in
                     deleteSingleArtwork(target)
+                    isPreviewFullScreen = false
                     previewingArtwork = nil
                 }
             )
-            .frame(width: previewSheetSize.width, height: previewSheetSize.height)
+            .frame(
+                width: isPreviewFullScreen ? max(540, windowContentSize.width) : previewSheetSize.width,
+                height: isPreviewFullScreen ? max(460, windowContentSize.height) : previewSheetSize.height
+            )
+        }
+        .onChange(of: previewingArtwork == nil) { _, isNil in
+            if isNil {
+                isPreviewFullScreen = false
+            }
         }
         .sheet(item: $infoArtwork) { record in
             ArtworkInfoSheet(record: record)

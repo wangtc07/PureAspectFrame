@@ -65,6 +65,17 @@ public struct ArtworkDetailPreviewView: View {
     /// 視圖實際尺寸（由 GeometryReader 動態更新）
     @State private var currentViewportSize: CGSize = .zero
 
+    /// 全畫面顯示狀態（macOS）
+    @Binding var isFullScreenBinding: Bool
+    @State private var localIsFullScreen: Bool = false
+    private var isFullScreen: Bool {
+        get { isFullScreenBinding }
+        nonmutating set {
+            isFullScreenBinding = newValue
+            localIsFullScreen = newValue
+        }
+    }
+
     /// 關閉動畫時的目標變換狀態（等比縮回首頁卡片）
     @State private var dismissAnimScale: CGFloat = 1.0
     @State private var dismissAnimOffset: CGSize = .zero
@@ -76,6 +87,7 @@ public struct ArtworkDetailPreviewView: View {
     public init(
         record: ArtworkRecord,
         cardFrames: [UUID: CGRect] = [:],
+        isFullScreen: Binding<Bool> = .constant(false),
         onDismiss: (() -> Void)? = nil,
         onReEdit: ((ArtworkRecord, PlatformImage?) -> Void)? = nil,
         onOpenEditor: ((EditSession, ArtworkRecord) -> Void)? = nil,
@@ -84,6 +96,7 @@ public struct ArtworkDetailPreviewView: View {
         self.initialArtworkID = record.id
         self._currentArtworkID = State(initialValue: record.id)
         self.cardFrames = cardFrames
+        self._isFullScreenBinding = isFullScreen
         self.onDismiss = onDismiss
         self.onReEdit = onReEdit
         self.onOpenEditor = onOpenEditor
@@ -184,6 +197,19 @@ public struct ArtworkDetailPreviewView: View {
             height: targetRect.midY - viewportSize.height / 2
         )
         return TargetTransform(scale: scale, offset: offset)
+    }
+
+    // MARK: - 畫面排版尺寸計算（防止頂部與底部懸浮工具列遮蓋畫布內容）
+    public static func contentLayoutMetrics(viewportSize: CGSize, isChromeHidden: Bool) -> (maxSize: CGSize, yOffset: CGFloat) {
+        if isChromeHidden {
+            return (viewportSize, 0)
+        }
+        let topReserved: CGFloat = 54
+        let bottomReserved: CGFloat = 130
+        let availableHeight = max(100, viewportSize.height - (topReserved + bottomReserved))
+        let availableWidth = max(100, viewportSize.width)
+        let yOffset = (topReserved - bottomReserved) / 2.0
+        return (CGSize(width: availableWidth, height: availableHeight), yOffset)
     }
 
     /// 黑色背景不透明度（隨手指下滑距離平滑淡出，關閉時平滑淡出至 0）
@@ -296,6 +322,7 @@ public struct ArtworkDetailPreviewView: View {
             canPrevious: currentIndex > 0,
             canNext: currentIndex + 1 < allArtworks.count,
             hasModalPresented: showingInfoSheet || editingSession != nil || showingDeleteAlert || showingShareSheet,
+            isFullScreen: isFullScreen,
             onPrevious: {
                 guard currentIndex > 0 else { return }
                 selectFilmstripItem(allArtworks[currentIndex - 1])
@@ -311,6 +338,11 @@ public struct ArtworkDetailPreviewView: View {
             },
             onDismiss: {
                 performBackDismiss()
+            },
+            onExitFullScreen: {
+                #if os(macOS)
+                exitFullScreen()
+                #endif
             }
         ))
         .sheet(isPresented: $showingInfoSheet) {
@@ -421,6 +453,21 @@ public struct ArtworkDetailPreviewView: View {
             .disabled(isPreparingEdit)
             .accessibilityLabel("編輯")
             .accessibilityIdentifier("artwork_detail_edit_button")
+
+            #if os(macOS)
+            Button {
+                toggleFullScreen()
+            } label: {
+                Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: ChromeMetrics.iconPointSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .detailLiquidGlassCircle(size: ChromeMetrics.circle)
+            }
+            .buttonStyle(.chromePressable)
+            .help(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+            .accessibilityLabel(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+            .accessibilityIdentifier("artwork_detail_fullscreen_button")
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -634,12 +681,14 @@ public struct ArtworkDetailPreviewView: View {
     }
 
     private func singlePhotoView(record: ArtworkRecord, size: CGSize, isCurrent: Bool) -> some View {
-        ZStack {
+        let layoutMetrics = Self.contentLayoutMetrics(viewportSize: size, isChromeHidden: isChromeHidden)
+
+        return ZStack {
             if let image = loadUIImage(for: record) {
                 let targetTransform = Self.calculateTargetTransform(
                     targetRect: cardFrames[record.id],
                     imageSize: image.size,
-                    viewportSize: size
+                    viewportSize: layoutMetrics.maxSize
                 )
 
                 let effectiveScale: CGFloat = {
@@ -658,7 +707,7 @@ public struct ArtworkDetailPreviewView: View {
                 }()
 
                 let effectiveOffset: CGSize = {
-                    guard isCurrent else { return .zero }
+                    guard isCurrent else { return CGSize(width: 0, height: layoutMetrics.yOffset) }
                     if isDismissing {
                         return dismissAnimOffset
                     }
@@ -666,7 +715,7 @@ public struct ArtworkDetailPreviewView: View {
                         let dragProgress = min(1.0, max(0, dismissDragOffset.height) / 280.0)
                         return CGSize(
                             width: dismissDragOffset.width + dragProgress * (targetTransform.offset.width * 0.18),
-                            height: dismissDragOffset.height
+                            height: dismissDragOffset.height + layoutMetrics.yOffset * (1.0 - dragProgress)
                         )
                     }
                     if isImageZoomed {
@@ -675,7 +724,7 @@ public struct ArtworkDetailPreviewView: View {
                             height: zoomPanOffset.height + activeZoomPanDelta.height
                         )
                     }
-                    return .zero
+                    return CGSize(width: 0, height: layoutMetrics.yOffset)
                 }()
 
                 let effectiveCornerRadius: CGFloat = {
@@ -700,6 +749,7 @@ public struct ArtworkDetailPreviewView: View {
                     #endif
                 }
                     .scaledToFit()
+                    .frame(maxWidth: layoutMetrics.maxSize.width, maxHeight: layoutMetrics.maxSize.height)
                     .clipShape(RoundedRectangle(cornerRadius: effectiveCornerRadius, style: .continuous))
                     .scaleEffect(effectiveScale)
                     .offset(effectiveOffset)
@@ -1067,16 +1117,43 @@ public struct ArtworkDetailPreviewView: View {
         }
         return ""
     }
+
+    #if os(macOS)
+    private func toggleFullScreen() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            isFullScreen.toggle()
+            if isFullScreen {
+                isChromeHidden = true
+            } else {
+                isChromeHidden = false
+            }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            let targetWindow = window.sheetParent ?? window
+            let isNativeFS = targetWindow.styleMask.contains(.fullScreen)
+            if isFullScreen != isNativeFS {
+                targetWindow.toggleFullScreen(nil)
+            }
+        }
+    }
+
+    private func exitFullScreen() {
+        guard isFullScreen else { return }
+        toggleFullScreen()
+    }
+    #endif
 }
 
 private struct ArtworkDetailMacInteractionsModifier: ViewModifier {
     let canPrevious: Bool
     let canNext: Bool
     let hasModalPresented: Bool
+    let isFullScreen: Bool
     let onPrevious: () -> Void
     let onNext: () -> Void
     let onExport: () -> Void
     let onDismiss: () -> Void
+    let onExitFullScreen: () -> Void
 
     #if os(macOS)
     @FocusState private var isFocused: Bool
@@ -1113,6 +1190,10 @@ private struct ArtworkDetailMacInteractionsModifier: ViewModifier {
             }
             .onKeyPress(.escape) {
                 guard !hasModalPresented else { return .ignored }
+                if isFullScreen {
+                    onExitFullScreen()
+                    return .handled
+                }
                 onDismiss()
                 return .handled
             }

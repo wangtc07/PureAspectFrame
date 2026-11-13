@@ -49,12 +49,29 @@ public struct QuickImportView: View {
     // 全畫面顯示狀態（macOS）
     @Binding var isFullScreenBinding: Bool
     @State private var localIsFullScreen: Bool = false
+    @State private var isChromeHidden: Bool = false
     private var isFullScreen: Bool {
         get { isFullScreenBinding }
         nonmutating set {
             isFullScreenBinding = newValue
             localIsFullScreen = newValue
         }
+    }
+
+    public enum EscAction: Equatable {
+        case cancelCrop
+        case exitFullScreen
+        case dismiss
+    }
+
+    public static func resolveEscAction(isCropping: Bool, isFullScreen: Bool) -> EscAction {
+        if isCropping {
+            return .cancelCrop
+        }
+        if isFullScreen {
+            return .exitFullScreen
+        }
+        return .dismiss
     }
 
     // 裁切狀態（長按照片進入裁切，對齊 CanvasStageView）
@@ -236,96 +253,32 @@ public struct QuickImportView: View {
             fallbackExif: exifMetadata
         )
         let templateTaskID = "\(ObjectIdentifier(templateSource.image))|\(availablePresets.map(\.id).joined(separator: ","))"
+        let hideChrome = isFullScreen && isChromeHidden
 
         ZStack(alignment: .top) {
+            // MARK: - 1. 主預覽區（完全填滿背景）
+            mainPreviewStage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(stageColor)
+
+            // MARK: - 2. 懸浮上下控制層
             VStack(spacing: 0) {
-                // MARK: - 1. 主預覽區（支援自由雙指縮放、雙擊放大與拖曳平移）
-                mainPreviewStage
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(stageColor)
-
-                // MARK: - 2. 多張批次模式：模板小圖預覽列置於深灰區域（以第一張相片生成縮圖）
-                if isBatchMode {
-                    batchTemplateStrip
-                }
-                
-                // MARK: - 3. 下方膠卷滾動列（淺灰色毛玻璃區：多張顯示相片列，單張顯示模板列）
-                bottomFilmstripBar
-                    .padding(.top, 10)
-                    .padding(.bottom, 12)
-                    .background(.ultraThinMaterial)
-            }
-
-            // 頂部統一圓形玻璃導覽列（與 EditorView 100% 視覺一致，消除系統預設藍色按鈕不一致問題）
-            HStack(spacing: 12) {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
-                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
-                }
-                .buttonStyle(.chromePressable)
-                .accessibilityLabel("關閉")
+                // 頂部導覽列（懸浮玻璃按鈕，刪除「快速導出」標題）
+                topNavigationBar
+                    .opacity(hideChrome ? 0.0 : 1.0)
+                    .offset(y: hideChrome ? -18 : 0)
 
                 Spacer()
 
-                Text(isBatchMode ? "快速導出 (\(currentBatchIndex + 1)/\(batchEntries.count))" : "快速導出")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .liquidGlassCapsule(height: 36, horizontalPadding: 16, ink: .primary, interactive: false)
-
-                Spacer()
-
-                if isCalculatingGrain {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.primary)
-                        .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
+                // 下方懸浮模板與批次膠卷（非全畫面、非裁切中且未隱藏時懸浮展示）
+                if !isFullScreen && !isQuickCropping {
+                    floatingBottomTemplatesBar
+                        .opacity(hideChrome ? 0.0 : 1.0)
+                        .offset(y: hideChrome ? 22 : 0)
                 }
-
-                Button {
-                    if let onOpenFullEditor {
-                        let session = makeFullEditorSession()
-                        dismiss()
-                        onOpenFullEditor(session)
-                    } else {
-                        showingFullEditor = true
-                    }
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 16, weight: .semibold))
-                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
-                }
-                .buttonStyle(.chromePressable)
-                .accessibilityLabel("進階微調")
-
-                Button {
-                    performQuickExport()
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
-                }
-                .buttonStyle(.chromePressable)
-                .help("直接導出 (Return)")
-                .accessibilityLabel("直接導出")
-
-                #if os(macOS)
-                Button {
-                    toggleFullScreen()
-                } label: {
-                    Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 15, weight: .semibold))
-                        .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
-                }
-                .buttonStyle(.chromePressable)
-                .help(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
-                .accessibilityLabel(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
-                #endif
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .allowsHitTesting(!hideChrome)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: hideChrome)
         }
         .macDismissOnOutsideClick()
         .modifier(QuickImportMacInteractionsModifier(
@@ -334,10 +287,16 @@ public struct QuickImportView: View {
             canNext: currentBatchIndex + 1 < batchEntries.count,
             showingFullEditor: showingFullEditor,
             isCropping: isQuickCropping,
+            isFullScreen: isFullScreen,
             onPrevious: { switchToBatchPhoto(index: currentBatchIndex - 1) },
             onNext: { switchToBatchPhoto(index: currentBatchIndex + 1) },
             onExport: { performQuickExport() },
             onDismiss: { dismiss() },
+            onExitFullScreen: {
+                #if os(macOS)
+                exitFullScreen()
+                #endif
+            },
             onConfirmCrop: { confirmQuickCrop() },
             onCancelCrop: { cancelQuickCrop() }
         ))
@@ -451,6 +410,83 @@ public struct QuickImportView: View {
     private var fullEditorDestination: some View {
         EditorView(session: makeFullEditorSession())
     }
+
+    // MARK: - 懸浮頂部導覽列（刪除快速導出標題，保持純 Icon 懸浮玻璃）
+    private var topNavigationBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .accessibilityLabel("關閉")
+
+            Spacer()
+
+            if isCalculatingGrain {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.primary)
+                    .frame(width: ChromeMetrics.circle, height: ChromeMetrics.circle)
+            }
+
+            Button {
+                if let onOpenFullEditor {
+                    let session = makeFullEditorSession()
+                    dismiss()
+                    onOpenFullEditor(session)
+                } else {
+                    showingFullEditor = true
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .accessibilityLabel("進階微調")
+
+            Button {
+                performQuickExport()
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .help("直接導出 (Return)")
+            .accessibilityLabel("直接導出")
+
+            #if os(macOS)
+            Button {
+                toggleFullScreen()
+            } label: {
+                Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .liquidGlassCircle(size: ChromeMetrics.circle, ink: .primary)
+            }
+            .buttonStyle(.chromePressable)
+            .help(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+            .accessibilityLabel(isFullScreen ? "退出全畫面顯示" : "全畫面顯示")
+            #endif
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    // MARK: - 懸浮底部模板與批次膠卷（無淺灰色分隔區塊，完全懸浮）
+    private var floatingBottomTemplatesBar: some View {
+        VStack(spacing: 8) {
+            if isBatchMode {
+                batchTemplateStrip
+            }
+            bottomFilmstripBar
+        }
+        .padding(.bottom, 16)
+    }
     
     // MARK: - 主預覽舞台（自由縮放與拖曳手勢，對齊編輯時流暢感）
     private var mainPreviewStage: some View {
@@ -472,13 +508,14 @@ public struct QuickImportView: View {
 
             let canvasW: CGFloat = CGFloat(scene?.canvasSize.width ?? 0)
             let canvasH: CGFloat = CGFloat(scene?.canvasSize.height ?? 0)
+            let reservedBottom: CGFloat = isFullScreen ? 0 : (isBatchMode ? 140 : 100)
             let placement: CanvasStageView.FitPlacement = (canvasW > 0 && canvasH > 0)
                 ? CanvasStageView.fitPlacement(
                     slotSize: geo.size,
                     canvasSize: CGSize(width: canvasW, height: canvasH),
-                    reservedBottom: 0,
+                    reservedBottom: reservedBottom,
                     referenceFit: 0,
-                    margin: 48
+                    margin: isFullScreen ? 32 : 48
                 )
                 : CanvasStageView.FitPlacement(paintFit: 1.0, scale: 1.0, center: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2))
 
@@ -509,6 +546,10 @@ public struct QuickImportView: View {
                     .onTapGesture(count: 1) {
                         if isQuickCropping {
                             cancelQuickCrop()
+                        } else if isFullScreen {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                isChromeHidden.toggle()
+                            }
                         }
                     }
 
@@ -877,6 +918,7 @@ public struct QuickImportView: View {
     private func toggleFullScreen() {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
             isFullScreen.toggle()
+            isChromeHidden = false
         }
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             let targetWindow = window.sheetParent ?? window
@@ -885,6 +927,11 @@ public struct QuickImportView: View {
                 targetWindow.toggleFullScreen(nil)
             }
         }
+    }
+
+    private func exitFullScreen() {
+        guard isFullScreen else { return }
+        toggleFullScreen()
     }
     #endif
 
@@ -928,7 +975,7 @@ public struct QuickImportView: View {
         renderCurrentPreview()
     }
     
-    // MARK: - 多張批次模板小圖選擇列（置於深灰區域）
+    // MARK: - 多張批次模板小圖選擇列（懸浮展示）
     private var batchTemplateStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -936,19 +983,18 @@ public struct QuickImportView: View {
                     presetThumbnailCard(preset)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.top, 4)
             .padding(.bottom, 4)
         }
-        .background(Self.batchTemplateStripBackgroundColor)
         .environment(\.colorScheme, .dark)
     }
 
-    // MARK: - 下方膠卷滾動列 (Filmstrip Bar)
+    // MARK: - 下方膠卷滾動列 (Filmstrip Bar，懸浮展示無淺灰底框)
     private var bottomFilmstripBar: some View {
         VStack(spacing: 10) {
             if isBatchMode {
-                // 淺灰毛玻璃底部欄僅保留相片批次切換列（支援鍵盤左右與自動置中滾動）
+                // 批次相片切換列（支援鍵盤左右與自動置中滾動）
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
@@ -957,7 +1003,7 @@ public struct QuickImportView: View {
                                     .id(index)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 20)
                     }
                     .onChange(of: currentBatchIndex) { _, newIndex in
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -972,7 +1018,7 @@ public struct QuickImportView: View {
                             presetThumbnailCard(preset)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                 }
             }
         }
@@ -1519,10 +1565,12 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
     let canNext: Bool
     let showingFullEditor: Bool
     let isCropping: Bool
+    let isFullScreen: Bool
     let onPrevious: () -> Void
     let onNext: () -> Void
     let onExport: () -> Void
     let onDismiss: () -> Void
+    let onExitFullScreen: () -> Void
     let onConfirmCrop: () -> Void
     let onCancelCrop: () -> Void
 
@@ -1565,12 +1613,17 @@ private struct QuickImportMacInteractionsModifier: ViewModifier {
             }
             .onKeyPress(.escape) {
                 guard !showingFullEditor else { return .ignored }
-                if isCropping {
+                switch QuickImportView.resolveEscAction(isCropping: isCropping, isFullScreen: isFullScreen) {
+                case .cancelCrop:
                     onCancelCrop()
                     return .handled
+                case .exitFullScreen:
+                    onExitFullScreen()
+                    return .handled
+                case .dismiss:
+                    onDismiss()
+                    return .handled
                 }
-                onDismiss()
-                return .handled
             }
         #else
         content
