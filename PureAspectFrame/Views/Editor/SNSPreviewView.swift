@@ -502,6 +502,11 @@ public struct SNSPreviewView: View {
     public static var xTwitterMediaCornerRadius: CGFloat {
         SNSDisplaySpec.spec(for: .x).previewCornerRadius
     }
+
+    /// X (Twitter) 貼文圖片縫隙 (4pt)
+    public static var xTwitterMediaGap: CGFloat {
+        SNSDisplaySpec.spec(for: .x).previewSeamGap
+    }
     
     /// Instagram 滿版寬度下，依據第一張圖片真實比例動態計算容器高度（依 SNSDisplaySpec 支援 1.91:1 橫圖至 0.8:1 直圖）
     public static func instagramMediaHeight(containerWidth: CGFloat, imageAspectRatio: CGFloat) -> CGFloat {

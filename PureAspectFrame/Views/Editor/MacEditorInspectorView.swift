@@ -1027,7 +1027,7 @@ public struct MacEditorInspectorView: View {
                             }
                         }
                         matteOptionPill(
-                            title: "X 2pt",
+                            title: "X 4pt",
                             isSelected: split.gap == .platform(.x)
                         ) {
                             performImmediateEdit { snapshot in

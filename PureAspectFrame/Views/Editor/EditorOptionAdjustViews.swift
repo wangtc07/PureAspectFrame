@@ -1140,7 +1140,7 @@ public struct EditorOptionAdjustViews: View {
                 .buttonStyle(.bordered)
                 .font(.caption)
 
-                Button("X / Twitter (2pt)") {
+                Button("X / Twitter (4pt)") {
                     setSplitGap(.platform(.x))
                 }
                 .buttonStyle(.bordered)

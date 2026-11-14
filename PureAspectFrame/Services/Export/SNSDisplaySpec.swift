@@ -64,7 +64,7 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         case .threads:
             return 6.0
         case .x:
-            return 2.0
+            return 4.0
         }
     }
 

@@ -125,4 +125,19 @@ struct OutputSettingsTests {
         #expect(scene.slices.allSatisfy { $0.width == 1080 })
         #expect(scene.canvasSize.width == 1080 * 2 + scene.fileGap)
     }
+
+    @Test func platformXGapTrimsSeamAndKeepsSlicesAt1080() throws {
+        var stack = LayerStack()
+        stack.setSplit(SplitLayer(count: 2, gap: .platform(.x)))
+        let scene = FrameScene(
+            document: FrameDocument(layers: stack),
+            photoPixelSize: CGSize(width: 6000, height: 4000),
+            format: .sns
+        )
+        #expect(scene.slices.count == 2)
+        #expect(scene.fileGap > 0)
+        #expect(scene.slices.allSatisfy { $0.width == 1080 })
+        #expect(scene.canvasSize.width == 1080 * 2 + scene.fileGap)
+        #expect(scene.slices[1].x == scene.slices[0].maxX + scene.fileGap)
+    }
 }

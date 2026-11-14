@@ -198,7 +198,8 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             ?? UnitLayout(canvas: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGRect(x: 0, y: 0, width: 1, height: 1))
 
         let splitCount = document.layers.split?.count ?? 1
-        let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels, splitCount: splitCount)
+        let gapPercent = splitGapPercent(in: document)
+        let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels, splitCount: splitCount, gapPercent: gapPercent)
         let driven = canvasDrive != nil
         let pixel = pixelLayout(
             unit: unit,
@@ -469,17 +470,40 @@ private nonisolated func largestUniformScale(
 }
 
 private nonisolated func splitGapPercent(in document: FrameDocument) -> Double {
-    guard case .custom(let percent) = document.layers.split?.gap else { return 0 }
-    return percent.value
+    guard let split = document.layers.split else { return 0 }
+    switch split.gap {
+    case .custom(let percent):
+        return percent.value
+    case .platform(let platform):
+        let spec = SNSDisplaySpec.spec(for: platform)
+        if spec.previewSeamGap > 0 {
+            // Reference: 360pt single post timeline width
+            // 4pt / 360pt * 100% = 1.1111...%
+            return Double(spec.previewSeamGap) / 360.0 * 100.0
+        }
+        return 0
+    }
 }
 
-private nonisolated func resolvedLongEdge(unitCanvas: CGRect, pixels: ScenePixels, splitCount: Int = 1) -> Int {
+private nonisolated func resolvedLongEdge(
+    unitCanvas: CGRect,
+    pixels: ScenePixels,
+    splitCount: Int = 1,
+    gapPercent: Double = 0
+) -> Int {
     switch pixels {
     case .longEdge(let value):
         return max(1, value)
     case .sns:
         if splitCount > 1 {
-            return splitCount * 1080
+            let totalSliceWidth = splitCount * 1080
+            if gapPercent > 0 {
+                let gapFrac = Double(splitCount - 1) * (gapPercent / 100.0)
+                if gapFrac < 1.0 {
+                    return max(totalSliceWidth, Int((Double(totalSliceWidth) / (1.0 - gapFrac)).rounded()))
+                }
+            }
+            return totalSliceWidth
         }
         let ratio = unitCanvas.height > 0 ? unitCanvas.width / unitCanvas.height : 1
         if abs(ratio - 1) < 1e-9 { return 1080 }
@@ -963,8 +987,14 @@ private nonisolated func splitLayout(document: FrameDocument, canvas: PixelRect,
     switch split.gap {
     case .custom(let percent):
         gap = roundToInt(percent.value / 100 * Double(longEdge))
-    case .platform:
-        gap = 0
+    case .platform(let platform):
+        let spec = SNSDisplaySpec.spec(for: platform)
+        if spec.previewSeamGap > 0 {
+            let percentValue = Double(spec.previewSeamGap) / 360.0
+            gap = roundToInt(percentValue * Double(longEdge))
+        } else {
+            gap = 0
+        }
     }
     let count = split.count
     let content = max(0, canvas.width - gap * (count - 1))

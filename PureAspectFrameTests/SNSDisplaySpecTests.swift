@@ -35,6 +35,7 @@ struct SNSDisplaySpecTests {
         #expect(abs(spec.minAspectRatio - (9.0 / 19.0)) < 0.0001) // 9:19
         #expect(spec.maxAspectRatio == 2.0) // 2:1
         #expect(spec.previewCornerRadius == 12)
+        #expect(spec.previewSeamGap == 4)
         #expect(spec.fileSeamGap == 0)
         #expect(spec.maxDisplayableSlices == 4)
         #expect(spec.fits(sliceCount: 1))
