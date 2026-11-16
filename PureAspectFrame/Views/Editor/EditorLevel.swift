@@ -39,7 +39,7 @@ public enum ActiveOption: Hashable, Equatable {
     case infoWatermark        // 水印圖片 (D6)
 
     // 切割選項
-    case splitCount           // 切割張數 (2..10)
+    case splitCount           // 切割張數 (2..20)
     case splitGap             // 間距 (自訂%或平台)
 
     /// 拍立得固定圖窗時不可改（基本比例、邊寬、留白）。

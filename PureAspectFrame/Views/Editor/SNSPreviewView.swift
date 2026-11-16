@@ -525,13 +525,20 @@ public struct SNSPreviewView: View {
         return CGSize(width: carouselHeight * clampedAspect, height: carouselHeight)
     }
     
-    /// X (Twitter) 水平滾動多圖下，固定輪播高度，依據每張切片真實比例計算卡片尺寸
+    /// X 直條的寬度。高度固定，寬度照每張的真實比例，不裁切。
     public static func xTwitterCarouselItemSize(carouselHeight: CGFloat, imageAspectRatio: CGFloat) -> CGSize {
         guard carouselHeight > 0, imageAspectRatio > 0 else {
             return CGSize(width: carouselHeight, height: carouselHeight)
         }
-        let clampedAspect = min(max(imageAspectRatio, 0.5), 2.0)
-        return CGSize(width: carouselHeight * clampedAspect, height: carouselHeight)
+        return CGSize(width: carouselHeight * imageAspectRatio, height: carouselHeight)
+    }
+
+    /// 目標 X 檢視的媒體列高度約 706pt；固定高度才能讓 4pt 預覽縫與輸出時略過的內容等比例。
+    public static func xStripRowHeight(containerWidth: CGFloat, aspectRatios: [CGFloat], gap: CGFloat) -> CGFloat {
+        let aspects = aspectRatios.filter { $0 > 0 }
+        guard containerWidth > 0, !aspects.isEmpty else { return max(containerWidth, 0) }
+        _ = gap
+        return 706
     }
     
     /// 計算單張 CGImage 的寬高比 (width / height)
@@ -964,8 +971,6 @@ public struct SNSPreviewView: View {
     private func xTwitterPostView(screenWidth: CGFloat) -> some View {
         let spec = SNSDisplaySpec.spec(for: .x)
         let availableW = screenWidth - 20
-        // 4格網格高度：以 16:9 作為多圖網格容器整體比例
-        let gridHeight = round(availableW * (9.0 / 16.0))
         let gridGap = spec.previewSeamGap
         let cornerRadius = spec.previewCornerRadius
         
@@ -1006,9 +1011,10 @@ public struct SNSPreviewView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             
-            // 3. 貼文圖片區 (單張 9:19…2:1；多張最多 4 格網格：2 張左右半，3 張左一右二，4 張四宮格；超過 4 張預覽說明放不下但導出仍交出全部分片)
-            if displayImages.count == 1, let img = displayImages.first {
-                let ratio = min(max(aspectRatio(of: img), spec.minAspectRatio), spec.maxAspectRatio ?? 2.0)
+            // 3. 貼文圖片區：直條並排、照真實比例不裁切，超出寬度時左右滑。一則最多 20 張。
+            let previewImages = Array(displayImages.prefix(spec.maxDisplayableSlices ?? displayImages.count))
+            if previewImages.count == 1, let img = previewImages.first {
+                let ratio = max(aspectRatio(of: img), 0.01)
                 let singleH = availableW / ratio
                 Image(decorative: img, scale: 1.0)
                     .resizable()
@@ -1020,107 +1026,30 @@ public struct SNSPreviewView: View {
                             .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
                     )
                     .padding(.horizontal, 10)
-            } else if displayImages.count == 2 {
-                let cellW = (availableW - gridGap) / 2
-                HStack(spacing: gridGap) {
-                    Image(decorative: displayImages[0], scale: 1.0)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: cellW, height: gridHeight)
-                        .clipped()
-                    Image(decorative: displayImages[1], scale: 1.0)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: cellW, height: gridHeight)
-                        .clipped()
-                }
-                .frame(width: availableW, height: gridHeight)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
+            } else if previewImages.count > 1 {
+                let ratios = previewImages.map { aspectRatio(of: $0) }
+                let rowH = Self.xStripRowHeight(
+                    containerWidth: availableW,
+                    aspectRatios: ratios,
+                    gap: gridGap
                 )
-                .padding(.horizontal, 10)
-            } else if displayImages.count == 3 {
-                let colW = (availableW - gridGap) / 2
-                let subH = (gridHeight - gridGap) / 2
-                HStack(spacing: gridGap) {
-                    Image(decorative: displayImages[0], scale: 1.0)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: colW, height: gridHeight)
-                        .clipped()
-                    VStack(spacing: gridGap) {
-                        Image(decorative: displayImages[1], scale: 1.0)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: colW, height: subH)
-                            .clipped()
-                        Image(decorative: displayImages[2], scale: 1.0)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: colW, height: subH)
-                            .clipped()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: gridGap) {
+                        ForEach(0..<previewImages.count, id: \.self) { idx in
+                            let img = previewImages[idx]
+                            let item = Self.xTwitterCarouselItemSize(
+                                carouselHeight: rowH,
+                                imageAspectRatio: ratios[idx]
+                            )
+                            Image(decorative: img, scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: max(1, item.width), height: max(1, item.height))
+                                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        }
                     }
+                    .padding(.horizontal, 10)
                 }
-                .frame(width: availableW, height: gridHeight)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
-                )
-                .padding(.horizontal, 10)
-            } else if displayImages.count >= 4 {
-                let cellW = (availableW - gridGap) / 2
-                let cellH = (gridHeight - gridGap) / 2
-                VStack(spacing: 8) {
-                    VStack(spacing: gridGap) {
-                        HStack(spacing: gridGap) {
-                            Image(decorative: displayImages[0], scale: 1.0)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: cellW, height: cellH)
-                                .clipped()
-                            Image(decorative: displayImages[1], scale: 1.0)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: cellW, height: cellH)
-                                .clipped()
-                        }
-                        HStack(spacing: gridGap) {
-                            Image(decorative: displayImages[2], scale: 1.0)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: cellW, height: cellH)
-                                .clipped()
-                            Image(decorative: displayImages[3], scale: 1.0)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: cellW, height: cellH)
-                                .clipped()
-                        }
-                    }
-                    .frame(width: availableW, height: gridHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
-                    )
-                    
-                    if displayImages.count > 4 {
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "info.circle.fill")
-                                .foregroundStyle(.secondary)
-                            Text("X 一則貼文最多容納 4 格網格。目前切片共 \(displayImages.count) 張，單則貼文放不下；導出時仍會交付全部分片，發佈時請分多則貼文上傳。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineSpacing(2)
-                        }
-                        .padding(.horizontal, 4)
-                        .padding(.top, 2)
-                    }
-                }
-                .padding(.horizontal, 10)
             }
             
             // 4. 時間與觀看數列

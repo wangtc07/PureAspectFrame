@@ -12,6 +12,9 @@ public nonisolated enum SplitGap: Codable, Equatable, Sendable {
 }
 
 public nonisolated struct SplitLayer: Codable, Equatable, Sendable {
+    public static let minimumCount = 2
+    public static let maximumCount = 20
+
     public private(set) var count: Int
     public var gap: SplitGap
 
@@ -38,6 +41,6 @@ public nonisolated struct SplitLayer: Codable, Equatable, Sendable {
     }
 
     private static func clampedCount(_ count: Int) -> Int {
-        min(10, max(2, count))
+        min(maximumCount, max(minimumCount, count))
     }
 }

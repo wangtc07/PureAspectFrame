@@ -496,6 +496,41 @@ struct FrameSceneTests {
         #expect(!(pixel.0 < 5 && pixel.1 > 250 && pixel.2 > 250))
     }
 
+    @Test func everySplitGuideSurvivesStageDownscale() throws {
+        var stack = LayerStack()
+        stack.setSplit(SplitLayer(count: 10, gap: .custom(Percent(0))))
+        let scene = FrameScene(
+            document: FrameDocument(
+                layers: stack,
+                background: BackgroundSpec(color: RGBColor(red: 1, green: 0, blue: 0))
+            ),
+            photoPixelSize: CGSize(width: 1000, height: 500),
+            pixels: .longEdge(1000)
+        )
+        #expect(scene.canvasSize == PixelRect(x: 0, y: 0, width: 1000, height: 500))
+        #expect(scene.guideXs.count == 9)
+
+        for scale in [CGFloat(0.2), CGFloat(0.37)] {
+            let staged = try render(scene, photo: nil, scale: scale, drawGuides: true)
+            let columns = cyanColumns(staged)
+            let expected = scene.guideXs.map { Int((CGFloat($0) * scale).rounded()) - 1 }
+            #expect(columns == expected, "scale \(scale) split guides landed on \(columns), expected \(expected)")
+        }
+
+        let rotated = FrameScene(
+            document: FrameDocument(
+                layers: stack,
+                background: BackgroundSpec(color: RGBColor(red: 1, green: 0, blue: 0)),
+                compositionQuarterTurns: 1
+            ),
+            photoPixelSize: CGSize(width: 1000, height: 500),
+            pixels: .longEdge(1000)
+        )
+        #expect(rotated.guideYs.count == 9)
+        let rotatedStage = try render(rotated, photo: nil, scale: 0.37, drawGuides: true)
+        #expect(cyanRows(rotatedStage).count == rotated.guideYs.count)
+    }
+
     private func w1() throws -> FrameDocument {
         var stack = LayerStack()
         _ = try stack.addBorder(color: .white, sizing: .equal(Percent(5)))
@@ -558,9 +593,9 @@ private func covers(_ image: CGRect, display: PixelRect) -> Bool {
         && image.maxY >= CGFloat(display.maxY) - 0.01
 }
 
-private func render(_ scene: FrameScene, photo: CGImage?, drawGuides: Bool = false) throws -> CGContext {
-    let width = scene.canvasSize.width
-    let height = scene.canvasSize.height
+private func render(_ scene: FrameScene, photo: CGImage?, scale: CGFloat = 1, drawGuides: Bool = false) throws -> CGContext {
+    let width = max(1, Int((CGFloat(scene.canvasSize.width) * scale).rounded()))
+    let height = max(1, Int((CGFloat(scene.canvasSize.height) * scale).rounded()))
     let context = try #require(CGContext(
         data: nil,
         width: width,
@@ -570,8 +605,32 @@ private func render(_ scene: FrameScene, photo: CGImage?, drawGuides: Bool = fal
         space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     ))
-    FramePainter.paint(scene: scene, photo: photo, into: context, scale: 1, drawGuides: drawGuides)
+    FramePainter.paint(scene: scene, photo: photo, into: context, scale: scale, drawGuides: drawGuides)
     return context
+}
+
+private func isCyan(_ pixel: (UInt8, UInt8, UInt8, UInt8)) -> Bool {
+    pixel.0 < 20 && pixel.1 > 200 && pixel.2 > 200 && pixel.3 > 200
+}
+
+private func cyanColumns(_ context: CGContext) -> [Int] {
+    let width = context.width
+    let y = max(0, context.height / 2)
+    var columns: [Int] = []
+    for x in 0..<width where isCyan(sample(context, x: x, y: y)) {
+        columns.append(x)
+    }
+    return columns
+}
+
+private func cyanRows(_ context: CGContext) -> [Int] {
+    let height = context.height
+    let x = max(0, context.width / 2)
+    var rows: [Int] = []
+    for y in 0..<height where isCyan(sample(context, x: x, y: y)) {
+        rows.append(y)
+    }
+    return rows
 }
 
 private func sample(_ context: CGContext, x: Int, y: Int) -> (UInt8, UInt8, UInt8, UInt8) {

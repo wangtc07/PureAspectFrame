@@ -171,6 +171,10 @@ struct ModelTests {
         split.splitCount = 3
         split.gapPx = 10
         #expect(split.splitCount == 3)
+        split.splitCount = 25
+        #expect(split.splitCount == 20)
+        split.splitCount = 1
+        #expect(split.splitCount == 2)
         #expect(split.gapPx == 10)
 
         // Calculate slice rects for a 1200x800 canvas

@@ -110,7 +110,7 @@ nonisolated enum PhotoFinish {
                 unitCanvas: probe.unitCanvas,
                 unitDisplay: probe.unitDisplay,
                 splitCount: max(1, document.layers.split?.count ?? 1),
-                gapPercent: gapPercent(in: document),
+                gapPercent: gapPercent(in: document, unitCanvas: probe.unitCanvas),
                 photoPixelSize: photoPixelSize
             )
         case .originalPhoto:
@@ -129,9 +129,17 @@ nonisolated enum PhotoFinish {
         }
     }
 
-    private static func gapPercent(in document: FrameDocument) -> Double {
-        guard case .custom(let percent) = document.layers.split?.gap else { return 0 }
-        return percent.value
+    private static func gapPercent(in document: FrameDocument, unitCanvas: CGRect) -> Double {
+        guard let gap = document.layers.split?.gap else { return 0 }
+        switch gap {
+        case .custom(let percent):
+            return percent.value
+        case .platform(let platform):
+            let ratio = SNSDisplaySpec.spec(for: platform).sourceSeamGapToMediaHeight
+            let longEdge = max(unitCanvas.width, unitCanvas.height)
+            guard ratio > 0, longEdge > 0 else { return 0 }
+            return Double(ratio * unitCanvas.height / longEdge * 100)
+        }
     }
 
     private static func fittedLongEdge(document: FrameDocument, photoPixelSize: CGSize, longEdge: Int) -> Int {

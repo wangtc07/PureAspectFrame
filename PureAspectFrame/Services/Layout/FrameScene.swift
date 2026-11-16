@@ -198,7 +198,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             ?? UnitLayout(canvas: CGRect(x: 0, y: 0, width: 1, height: 1), display: CGRect(x: 0, y: 0, width: 1, height: 1))
 
         let splitCount = document.layers.split?.count ?? 1
-        let gapPercent = splitGapPercent(in: document)
+        let gapPercent = splitGapPercent(in: document, unitCanvas: unit.canvas)
         let longEdge = resolvedLongEdge(unitCanvas: unit.canvas, pixels: pixels, splitCount: splitCount, gapPercent: gapPercent)
         let driven = canvasDrive != nil
         let pixel = pixelLayout(
@@ -287,7 +287,7 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             unitCanvas: temp.unitCanvas,
             unitDisplay: temp.unitDisplay,
             splitCount: temp.slices.count,
-            gapPercent: splitGapPercent(in: document),
+            gapPercent: splitGapPercent(in: document, unitCanvas: temp.unitCanvas),
             photoPixelSize: photoPixelSize
         )
         self.init(document: document, photoPixelSize: photoPixelSize, crop: crop, pixels: pixels, exif: exif)
@@ -469,19 +469,18 @@ private nonisolated func largestUniformScale(
     return lo
 }
 
-private nonisolated func splitGapPercent(in document: FrameDocument) -> Double {
+private nonisolated func splitGapPercent(in document: FrameDocument, unitCanvas: CGRect) -> Double {
     guard let split = document.layers.split else { return 0 }
     switch split.gap {
     case .custom(let percent):
         return percent.value
     case .platform(let platform):
         let spec = SNSDisplaySpec.spec(for: platform)
-        if spec.previewSeamGap > 0 {
-            // Reference: 360pt single post timeline width
-            // 4pt / 360pt * 100% = 1.1111...%
-            return Double(spec.previewSeamGap) / 360.0 * 100.0
-        }
-        return 0
+        guard spec.sourceSeamGapToMediaHeight > 0 else { return 0 }
+        let longEdge = max(unitCanvas.width, unitCanvas.height)
+        guard longEdge > 0 else { return 0 }
+        let mediaHeightPerLongEdge = unitCanvas.height / longEdge
+        return Double(spec.sourceSeamGapToMediaHeight * mediaHeightPerLongEdge * 100)
     }
 }
 
@@ -988,17 +987,29 @@ private nonisolated func splitLayout(document: FrameDocument, canvas: PixelRect,
     case .custom(let percent):
         gap = roundToInt(percent.value / 100 * Double(longEdge))
     case .platform(let platform):
-        let spec = SNSDisplaySpec.spec(for: platform)
-        if spec.previewSeamGap > 0 {
-            let percentValue = Double(spec.previewSeamGap) / 360.0
-            gap = roundToInt(percentValue * Double(longEdge))
-        } else {
-            gap = 0
-        }
+        gap = SNSDisplaySpec.spec(for: platform).sourceSeamGap(mediaHeight: CGFloat(canvas.height))
     }
     let count = split.count
     let content = max(0, canvas.width - gap * (count - 1))
     let base = count > 0 ? content / count : 0
+
+    if case .platform(.x) = split.gap {
+        guard base > 0 else {
+            return SplitLayout(slices: [], guides: [], gap: gap)
+        }
+        // X 對每張附件使用相同顯示框。輸出檔若差 1px，X 會分別縮放，
+        // 使後段接縫逐步錯位。因此每張必須完全同寬；除不盡的像素由外圍平均裁掉。
+        let usedWidth = base * count + gap * (count - 1)
+        var x = max(0, (canvas.width - usedWidth) / 2)
+        var slices: [PixelRect] = []
+        slices.reserveCapacity(count)
+        for _ in 0..<count {
+            slices.append(PixelRect(x: x, y: 0, width: base, height: canvas.height))
+            x += base + gap
+        }
+        return SplitLayout(slices: slices, guides: slices.dropFirst().map(\.x), gap: gap)
+    }
+
     let remainder = count > 0 ? content % count : 0
     var slices: [PixelRect] = []
     var x = 0

@@ -142,13 +142,15 @@ struct LayerStackTests {
     }
 
     @Test func splitCountClampsAndPlatformsOmitRedBook() throws {
-        #expect(SplitLayer(count: 12, gap: .platform(.instagram)).count == 10)
+        #expect(SplitLayer(count: 12, gap: .platform(.instagram)).count == 12)
+        #expect(SplitLayer(count: 21, gap: .platform(.instagram)).count == 20)
+        #expect(SplitLayer(count: 1, gap: .platform(.instagram)).count == 2)
         let encoded = try JSONEncoder().encode(SplitLayer(count: 2, gap: .custom(Percent(1))))
         var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        object["count"] = 12
+        object["count"] = 30
         let rewritten = try JSONSerialization.data(withJSONObject: object)
         let decoded = try JSONDecoder().decode(SplitLayer.self, from: rewritten)
-        #expect(decoded.count == 10)
+        #expect(decoded.count == 20)
         #expect(decoded.gap == .custom(Percent(1)))
 
         #expect(SNSPlatform.allCases.count == 3)

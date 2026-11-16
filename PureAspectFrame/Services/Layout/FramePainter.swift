@@ -98,14 +98,52 @@ public nonisolated enum FramePainter {
 
         if drawGuides {
             context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 1, alpha: 1))
+            let spanX = CGFloat(scene.canvasSize.width)
+            let spanY = CGFloat(scene.canvasSize.height)
             for guide in scene.guideXs where guide > 0 {
-                context.fill(CGRect(x: guide - 1, y: 0, width: 1, height: scene.canvasSize.height))
+                context.fill(guideLineRect(axis: .vertical, boundary: CGFloat(guide), span: spanY, in: context))
             }
             for guide in scene.guideYs where guide > 0 {
-                context.fill(CGRect(x: 0, y: guide - 1, width: scene.canvasSize.width, height: 1))
+                context.fill(guideLineRect(axis: .horizontal, boundary: CGFloat(guide), span: spanX, in: context))
             }
         }
         context.restoreGState()
+    }
+
+    private enum GuideAxis {
+        case vertical
+        case horizontal
+    }
+
+    /// 切割線貼在切片邊界的前一個裝置像素。
+    /// 舞台把整張畫布縮小後，1 個場景像素會小於 1 個螢幕像素；反鋸齒關閉時，
+    /// 沒蓋到像素中心的線會整條不畫出來。這裡依目前變換把線寬收成剛好 1 個裝置像素。
+    private static func guideLineRect(
+        axis: GuideAxis,
+        boundary: CGFloat,
+        span: CGFloat,
+        in context: CGContext
+    ) -> CGRect {
+        let ctm = context.ctm
+        let pixelsPerUnit: CGFloat
+        switch axis {
+        case .vertical:
+            pixelsPerUnit = hypot(ctm.a, ctm.c)
+        case .horizontal:
+            pixelsPerUnit = hypot(ctm.b, ctm.d)
+        }
+        let scale = pixelsPerUnit > 0 ? pixelsPerUnit : 1
+        let edge = (boundary * scale).rounded()
+        // 落在邊界前一個裝置像素的內側。貼齊像素邊界時，關閉反鋸齒會把相鄰像素一起塗上。
+        let pixel = edge - 1
+        let start = (pixel + 0.15) / scale
+        let end = (pixel + 0.85) / scale
+        switch axis {
+        case .vertical:
+            return CGRect(x: start, y: 0, width: end - start, height: span)
+        case .horizontal:
+            return CGRect(x: 0, y: start, width: span, height: end - start)
+        }
     }
 
     private static func fill(_ color: RGBColor, alpha: Double) -> CGColor {

@@ -126,7 +126,7 @@ struct OutputSettingsTests {
         #expect(scene.canvasSize.width == 1080 * 2 + scene.fileGap)
     }
 
-    @Test func platformXGapTrimsSeamAndKeepsSlicesAt1080() throws {
+    @Test func platformXRemovesExactlyTheDisplayedSeamAndKeepsEverySliceEqual() throws {
         var stack = LayerStack()
         stack.setSplit(SplitLayer(count: 2, gap: .platform(.x)))
         let scene = FrameScene(
@@ -136,8 +136,28 @@ struct OutputSettingsTests {
         )
         #expect(scene.slices.count == 2)
         #expect(scene.fileGap > 0)
+        #expect(SNSDisplaySpec.spec(for: .x).previewSeamGap == 4)
+        #expect(SNSDisplaySpec.spec(for: .x).previewCornerRadius == 8)
         #expect(scene.slices.allSatisfy { $0.width == 1080 })
-        #expect(scene.canvasSize.width == 1080 * 2 + scene.fileGap)
         #expect(scene.slices[1].x == scene.slices[0].maxX + scene.fileGap)
+        let sourceGapRatio = Double(scene.fileGap) / Double(scene.canvasSize.height)
+        #expect(abs(sourceGapRatio - (4.0 / 444.0)) < 0.001)
+    }
+
+    @Test func twentyXOriginalSizeSlicesNeverDifferByOnePixel() {
+        var stack = LayerStack()
+        stack.setSplit(SplitLayer(count: 20, gap: .platform(.x)))
+        let scene = FrameScene(
+            document: FrameDocument(layers: stack),
+            photoPixelSize: CGSize(width: 6000, height: 4000),
+            pixels: .longEdge(6332)
+        )
+
+        #expect(scene.slices.count == 20)
+        #expect(Set(scene.slices.map(\.width)).count == 1)
+        #expect(scene.fileGap == 24)
+        for pair in zip(scene.slices, scene.slices.dropFirst()) {
+            #expect(pair.1.x == pair.0.maxX + scene.fileGap)
+        }
     }
 }

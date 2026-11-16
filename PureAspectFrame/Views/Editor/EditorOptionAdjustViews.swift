@@ -1118,7 +1118,7 @@ public struct EditorOptionAdjustViews: View {
                         snapshot.document.layers.setSplit(SplitLayer(count: val, gap: gap))
                     }
                 }
-            ), in: 2...10)
+            ), in: SplitLayer.minimumCount...SplitLayer.maximumCount)
         }
     }
 

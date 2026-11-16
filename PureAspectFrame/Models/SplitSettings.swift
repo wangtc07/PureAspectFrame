@@ -25,11 +25,11 @@ public struct SplitSettings: Codable, Equatable, Sendable {
     /// 是否啟用左右切割模式
     public var isEnabled: Bool = false
     
-    /// 切割張數 (2 ~ 10)
+    /// 切割張數 (2 ~ 20)
     public var splitCount: Int = 2 {
         didSet {
-            if splitCount < 2 { splitCount = 2 }
-            if splitCount > 10 { splitCount = 10 }
+            if splitCount < SplitLayer.minimumCount { splitCount = SplitLayer.minimumCount }
+            if splitCount > SplitLayer.maximumCount { splitCount = SplitLayer.maximumCount }
         }
     }
     

@@ -504,7 +504,7 @@ struct UIWorkflowTests {
         // 1. 驗證各社群平台規範常數（依據 SNSDisplaySpec 唯一真理來源）
         #expect(SNSDisplaySpec.spec(for: .instagram).previewCornerRadius == 0)
         #expect(SNSDisplaySpec.spec(for: .threads).previewCornerRadius == 12)
-        #expect(SNSDisplaySpec.spec(for: .x).previewCornerRadius == 12)
+        #expect(SNSDisplaySpec.spec(for: .x).previewCornerRadius == 8)
 
         // 2. 驗證 Threads 雙圖捏合縫合幾何計算
         #expect(SNSPreviewView.threadsGap(isMerged: false) == 6.0)
@@ -552,12 +552,28 @@ struct UIWorkflowTests {
         let threads4x5Size = SNSPreviewView.threadsCarouselItemSize(carouselHeight: threadsH, imageAspectRatio: 0.8)
         #expect(abs(threads4x5Size.width - 264.0) < 0.1)
 
-        // 3. X (Twitter) 水平滾動多圖：固定高度下依實際比例計算寬度，且圓角為 12pt
+        // 3. X 直條：照真實比例算寬度，極窄的切片也不裁成 1:2，圓角 8pt
         let xH: CGFloat = 330.0
         let x2x3Size = SNSPreviewView.xTwitterCarouselItemSize(carouselHeight: xH, imageAspectRatio: 2.0 / 3.0)
         #expect(abs(x2x3Size.width - 220.0) < 0.1)
         #expect(abs(x2x3Size.height - 330.0) < 0.1)
-        #expect(SNSPreviewView.xTwitterMediaCornerRadius == 12.0)
+        let xTallSize = SNSPreviewView.xTwitterCarouselItemSize(carouselHeight: xH, imageAspectRatio: 0.1)
+        #expect(abs(xTallSize.width - 33.0) < 0.1)
+        #expect(SNSPreviewView.xTwitterMediaCornerRadius == 8.0)
+
+        // 目標 X 檢視固定約 706pt 高，張數與比例不改變高度。
+        let fiveTall = SNSPreviewView.xStripRowHeight(
+            containerWidth: 400,
+            aspectRatios: Array(repeating: 0.2, count: 5),
+            gap: 4
+        )
+        #expect(fiveTall == 706)
+        let twentyThin = SNSPreviewView.xStripRowHeight(
+            containerWidth: 400,
+            aspectRatios: Array(repeating: 0.05, count: 20),
+            gap: 4
+        )
+        #expect(twentyThin == 706)
 
         // 4. 驗證貼文區域中性假資料（帳號、日期符號內文）、左上角 X 關閉按鈕與各平台真實互動/分享圖示列
         #expect(!SNSPreviewView.placeholderUsername.isEmpty)

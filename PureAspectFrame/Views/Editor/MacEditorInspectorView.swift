@@ -993,7 +993,7 @@ public struct MacEditorInspectorView: View {
                 matteSliderRow(
                     label: "切割張數",
                     value: Double(split.count),
-                    range: 2...10,
+                    range: Double(SplitLayer.minimumCount)...Double(SplitLayer.maximumCount),
                     step: 1,
                     valueText: "\(split.count) 張"
                 ) { newVal in

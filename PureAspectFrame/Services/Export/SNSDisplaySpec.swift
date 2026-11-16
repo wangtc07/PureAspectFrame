@@ -5,7 +5,7 @@ import CoreGraphics
 public nonisolated enum SNSMultiImagePresentation: Equatable, Sendable {
     case paged
     case separated(seamGap: CGFloat)
-    case grid(maxSlices: Int)
+    case horizontalStrips
 }
 
 /// 各社群平台發佈規格與動態預覽契約（§16.6 發佈顯示表唯一的真理來源）
@@ -28,19 +28,17 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         case .threads:
             return 3.0 / 4.0 // 0.75
         case .x:
-            return 9.0 / 19.0 // 約 0.47368
+            return 0 // 直條預覽不裁上下
         }
     }
 
-    /// 單張完整顯示寬高比上緣（寬於此比例將在預覽置中裁切左右；Threads 無上緣夾限）
+    /// 單張完整顯示寬高比上緣（寬於此比例將在預覽置中裁切左右；Threads 與 X 無上緣夾限）
     public var maxAspectRatio: Double? {
         switch platform {
         case .instagram:
             return 1.91
-        case .threads:
+        case .threads, .x:
             return nil
-        case .x:
-            return 2.0 // 2:1
         }
     }
 
@@ -52,7 +50,7 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         case .threads:
             return 12.0
         case .x:
-            return 12.0
+            return 8.0
         }
     }
 
@@ -73,13 +71,29 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         0.0
     }
 
-    /// 單則貼文預覽最大可容納切片數（X 貼文上限為 4 格；其餘平台無 4 格限制）
+    /// X 的 4pt 畫面縫，換算成輸出圖片中必須略過的原圖高度比例。
+    /// 實際貼文量測：目標檢視的媒體列約 706pt 高、相鄰圖片之間固定 4pt。
+    /// 輸出時略過同等比例的原圖寬度，X 再插入黑縫後，兩側內容才會延續。
+    public var sourceSeamGapToMediaHeight: CGFloat {
+        switch platform {
+        case .x:
+            return 4.0 / 706.0
+        case .instagram, .threads:
+            return 0
+        }
+    }
+
+    public func sourceSeamGap(mediaHeight: CGFloat) -> Int {
+        max(0, Int((mediaHeight * sourceSeamGapToMediaHeight).rounded()))
+    }
+
+    /// 單則貼文預覽最大可容納切片數（X 一則最多 20 張；其餘平台不在此處設上限）
     public var maxDisplayableSlices: Int? {
         switch platform {
         case .instagram, .threads:
             return nil
         case .x:
-            return 4
+            return 20
         }
     }
 
@@ -99,7 +113,7 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         case .threads:
             return .separated(seamGap: previewSeamGap)
         case .x:
-            return .grid(maxSlices: 4)
+            return .horizontalStrips
         }
     }
 
