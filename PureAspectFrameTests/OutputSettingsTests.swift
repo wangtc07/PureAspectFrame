@@ -141,7 +141,8 @@ struct OutputSettingsTests {
         #expect(scene.slices.allSatisfy { $0.width == 1080 })
         #expect(scene.slices[1].x == scene.slices[0].maxX + scene.fileGap)
         let sourceGapRatio = Double(scene.fileGap) / Double(scene.canvasSize.height)
-        #expect(abs(sourceGapRatio - (4.0 / 444.0)) < 0.001)
+        let browserRatio = Double(SNSDisplaySpec.spec(for: .x).sourceSeamGapToMediaHeight)
+        #expect(abs(sourceGapRatio - browserRatio) <= 0.5 / Double(scene.canvasSize.height))
     }
 
     @Test func twentyXOriginalSizeSlicesNeverDifferByOnePixel() {
@@ -156,6 +157,29 @@ struct OutputSettingsTests {
         #expect(scene.slices.count == 20)
         #expect(Set(scene.slices.map(\.width)).count == 1)
         #expect(scene.fileGap == 24)
+        for pair in zip(scene.slices, scene.slices.dropFirst()) {
+            #expect(pair.1.x == pair.0.maxX + scene.fileGap)
+        }
+    }
+
+    @Test func xIPhoneAppCalibrationKeepsTwentySlicesEqualAndUsesMeasuredGap() {
+        var stack = LayerStack()
+        stack.setSplit(SplitLayer(count: 20, gap: .xCalibrated(.iPhoneApp)))
+        let scene = FrameScene(
+            document: FrameDocument(layers: stack),
+            photoPixelSize: CGSize(width: 6000, height: 4000),
+            pixels: .longEdge(6332)
+        )
+
+        #expect(scene.slices.count == 20)
+        #expect(Set(scene.slices.map(\.width)).count == 1)
+        #expect(scene.fileGap == SNSDisplaySpec.xSourceSeamGap(
+            mediaHeight: CGFloat(scene.canvasSize.height),
+            calibration: .iPhoneApp
+        ))
+        #expect(scene.fileGap > SNSDisplaySpec.spec(for: .x).sourceSeamGap(
+            mediaHeight: CGFloat(scene.canvasSize.height)
+        ))
         for pair in zip(scene.slices, scene.slices.dropFirst()) {
             #expect(pair.1.x == pair.0.maxX + scene.fileGap)
         }

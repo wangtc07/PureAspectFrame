@@ -6,9 +6,15 @@ public nonisolated enum SNSPlatform: String, Codable, CaseIterable, Equatable, H
     case x
 }
 
+public nonisolated enum XSeamCalibration: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case browser
+    case iPhoneApp
+}
+
 public nonisolated enum SplitGap: Codable, Equatable, Sendable {
     case custom(Percent)
     case platform(SNSPlatform)
+    case xCalibrated(XSeamCalibration)
 }
 
 public nonisolated struct SplitLayer: Codable, Equatable, Sendable {

@@ -481,6 +481,12 @@ private nonisolated func splitGapPercent(in document: FrameDocument, unitCanvas:
         guard longEdge > 0 else { return 0 }
         let mediaHeightPerLongEdge = unitCanvas.height / longEdge
         return Double(spec.sourceSeamGapToMediaHeight * mediaHeightPerLongEdge * 100)
+    case .xCalibrated(let calibration):
+        let ratio = SNSDisplaySpec.xSourceSeamGapToMediaHeight(for: calibration)
+        let longEdge = max(unitCanvas.width, unitCanvas.height)
+        guard longEdge > 0 else { return 0 }
+        let mediaHeightPerLongEdge = unitCanvas.height / longEdge
+        return Double(ratio * mediaHeightPerLongEdge * 100)
     }
 }
 
@@ -988,12 +994,25 @@ private nonisolated func splitLayout(document: FrameDocument, canvas: PixelRect,
         gap = roundToInt(percent.value / 100 * Double(longEdge))
     case .platform(let platform):
         gap = SNSDisplaySpec.spec(for: platform).sourceSeamGap(mediaHeight: CGFloat(canvas.height))
+    case .xCalibrated(let calibration):
+        gap = SNSDisplaySpec.xSourceSeamGap(
+            mediaHeight: CGFloat(canvas.height),
+            calibration: calibration
+        )
     }
     let count = split.count
     let content = max(0, canvas.width - gap * (count - 1))
     let base = count > 0 ? content / count : 0
 
-    if case .platform(.x) = split.gap {
+    let usesXCalibration: Bool = {
+        switch split.gap {
+        case .platform(.x), .xCalibrated:
+            return true
+        case .custom, .platform:
+            return false
+        }
+    }()
+    if usesXCalibration {
         guard base > 0 else {
             return SplitLayout(slices: [], guides: [], gap: gap)
         }

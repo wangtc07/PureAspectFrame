@@ -139,6 +139,11 @@ nonisolated enum PhotoFinish {
             let longEdge = max(unitCanvas.width, unitCanvas.height)
             guard ratio > 0, longEdge > 0 else { return 0 }
             return Double(ratio * unitCanvas.height / longEdge * 100)
+        case .xCalibrated(let calibration):
+            let ratio = SNSDisplaySpec.xSourceSeamGapToMediaHeight(for: calibration)
+            let longEdge = max(unitCanvas.width, unitCanvas.height)
+            guard longEdge > 0 else { return 0 }
+            return Double(ratio * unitCanvas.height / longEdge * 100)
         }
     }
 

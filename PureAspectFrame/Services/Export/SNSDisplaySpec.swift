@@ -71,20 +71,33 @@ public nonisolated struct SNSDisplaySpec: Equatable, Sendable {
         0.0
     }
 
-    /// X 的 4pt 畫面縫，換算成輸出圖片中必須略過的原圖高度比例。
-    /// 實際貼文量測：目標檢視的媒體列約 706pt 高、相鄰圖片之間固定 4pt。
-    /// 輸出時略過同等比例的原圖寬度，X 再插入黑縫後，兩側內容才會延續。
+    /// X 瀏覽器的 4pt 畫面縫，換算成輸出圖片中必須略過的原圖高度比例。
     public var sourceSeamGapToMediaHeight: CGFloat {
         switch platform {
         case .x:
-            return 4.0 / 706.0
+            return Self.xSourceSeamGapToMediaHeight(for: .browser)
         case .instagram, .threads:
             return 0
         }
     }
 
+    /// X 瀏覽器與原生 iPhone App 使用不同的媒體寬度／縫隙比例。
+    /// 4328px 高的實測輸出分別需略過 25px 與 44px，才能讓內容跨縫延續。
+    public static func xSourceSeamGapToMediaHeight(for calibration: XSeamCalibration) -> CGFloat {
+        switch calibration {
+        case .browser:
+            return 4.0 / 706.0
+        case .iPhoneApp:
+            return 44.0 / 4328.0
+        }
+    }
+
     public func sourceSeamGap(mediaHeight: CGFloat) -> Int {
         max(0, Int((mediaHeight * sourceSeamGapToMediaHeight).rounded()))
+    }
+
+    public static func xSourceSeamGap(mediaHeight: CGFloat, calibration: XSeamCalibration) -> Int {
+        max(0, Int((mediaHeight * xSourceSeamGapToMediaHeight(for: calibration)).rounded()))
     }
 
     /// 單則貼文預覽最大可容納切片數（X 一則最多 20 張；其餘平台不在此處設上限）

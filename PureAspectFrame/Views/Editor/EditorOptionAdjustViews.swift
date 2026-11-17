@@ -1127,24 +1127,33 @@ public struct EditorOptionAdjustViews: View {
             Text("切片間隙")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Button("IG 無縫") {
-                    setSplitGap(.custom(Percent(0)))
-                }
-                .buttonStyle(.bordered)
-                .font(.caption)
+            VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Button("IG 無縫") {
+                        setSplitGap(.custom(Percent(0)))
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
 
-                Button("Threads (6pt)") {
-                    setSplitGap(.platform(.threads))
+                    Button("Threads (6pt)") {
+                        setSplitGap(.platform(.threads))
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .font(.caption)
+                HStack(spacing: 10) {
+                    Button("X 瀏覽器") {
+                        setSplitGap(.xCalibrated(.browser))
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
 
-                Button("X / Twitter (4pt)") {
-                    setSplitGap(.platform(.x))
+                    Button("X iPhone App") {
+                        setSplitGap(.xCalibrated(.iPhoneApp))
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .font(.caption)
             }
         }
     }

@@ -38,6 +38,8 @@ struct SNSDisplaySpecTests {
         #expect(spec.previewSeamGap == 4)
         #expect(spec.fileSeamGap == 0)
         #expect(spec.sourceSeamGap(mediaHeight: 4328) == 25)
+        #expect(SNSDisplaySpec.xSourceSeamGap(mediaHeight: 4328, calibration: .browser) == 25)
+        #expect(SNSDisplaySpec.xSourceSeamGap(mediaHeight: 4328, calibration: .iPhoneApp) == 44)
         #expect(spec.multiImagePresentation == .horizontalStrips)
         #expect(spec.maxDisplayableSlices == 20)
         #expect(spec.fits(sliceCount: 1))

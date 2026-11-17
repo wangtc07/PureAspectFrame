@@ -1009,29 +1009,41 @@ public struct MacEditorInspectorView: View {
                     Text("平台切片間隙")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        matteOptionPill(
-                            title: "IG 無縫",
-                            isSelected: split.gap == .custom(Percent(0))
-                        ) {
-                            performImmediateEdit { snapshot in
-                                snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .custom(Percent(0))))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            matteOptionPill(
+                                title: "IG 無縫",
+                                isSelected: split.gap == .custom(Percent(0))
+                            ) {
+                                performImmediateEdit { snapshot in
+                                    snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .custom(Percent(0))))
+                                }
+                            }
+                            matteOptionPill(
+                                title: "Threads 6pt",
+                                isSelected: split.gap == .platform(.threads)
+                            ) {
+                                performImmediateEdit { snapshot in
+                                    snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .platform(.threads)))
+                                }
                             }
                         }
-                        matteOptionPill(
-                            title: "Threads 6pt",
-                            isSelected: split.gap == .platform(.threads)
-                        ) {
-                            performImmediateEdit { snapshot in
-                                snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .platform(.threads)))
+                        HStack(spacing: 6) {
+                            matteOptionPill(
+                                title: "X 瀏覽器",
+                                isSelected: split.gap == .xCalibrated(.browser) || split.gap == .platform(.x)
+                            ) {
+                                performImmediateEdit { snapshot in
+                                    snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .xCalibrated(.browser)))
+                                }
                             }
-                        }
-                        matteOptionPill(
-                            title: "X 4pt",
-                            isSelected: split.gap == .platform(.x)
-                        ) {
-                            performImmediateEdit { snapshot in
-                                snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .platform(.x)))
+                            matteOptionPill(
+                                title: "X iPhone App",
+                                isSelected: split.gap == .xCalibrated(.iPhoneApp)
+                            ) {
+                                performImmediateEdit { snapshot in
+                                    snapshot.document.layers.setSplit(SplitLayer(count: split.count, gap: .xCalibrated(.iPhoneApp)))
+                                }
                             }
                         }
                     }
