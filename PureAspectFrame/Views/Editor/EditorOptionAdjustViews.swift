@@ -275,7 +275,13 @@ public struct EditorOptionAdjustViews: View {
                                 // 邊框比例
                                 let aspect: CanvasAspect = .r1x1
                                 let minVal = ring.sizing.convertedToPerSide()
-                                let sizing = RatioSizing(aspect: aspect, minimum: minVal, role: .drives)
+                                let wasEqual = if case .equal = ring.sizing { true } else { false }
+                                let sizing = RatioSizing(
+                                    aspect: aspect,
+                                    minimum: wasEqual ? minVal.equalizedToNearest() : minVal,
+                                    role: .drives,
+                                    equalBorders: wasEqual
+                                )
                                 try? snapshot.document.layers.setSizing(.ratio(sizing), on: id)
                             } else {
                                 // 直接設定邊寬
@@ -298,30 +304,28 @@ public struct EditorOptionAdjustViews: View {
             return AnyView(EmptyView())
         }
         let polaroidLocked = session.displayedDocument.layers.isPolaroidCanvas
-        let ratioLocked = ring.sizing.isRatio
-        let locked = polaroidLocked || ratioLocked
-        let isEqual: Bool
-        if case .equal = ring.sizing { isEqual = true } else { isEqual = false }
-        let lockMessage: String = {
-            if polaroidLocked { return "拍立得圖窗已固定，留白不可改" }
-            if ratioLocked { return "邊框比例請到「寬度」逐邊調整" }
-            return "留白模式"
-        }()
+        let isEqual = ring.sizing.usesEqualWidthSlider
         return AnyView(
             VStack(spacing: 8) {
-                Text(lockMessage)
+                Text(polaroidLocked ? "拍立得圖窗已固定，留白不可改" : "留白模式")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Picker("留白模式", selection: Binding(
                     get: { isEqual ? 0 : 1 },
                     set: { val in
-                        guard !locked else { return }
+                        guard !polaroidLocked else { return }
                         session.edit { snapshot in
-                            if val == 0 {
-                                let perSide = ring.sizing.convertedToPerSide()
+                            guard let current = snapshot.document.layers.border(id)?.sizing else { return }
+                            if case .ratio(let sizing) = current {
+                                try? snapshot.document.layers.setSizing(
+                                    .ratio(sizing.withEqualBorders(val == 0)),
+                                    on: id
+                                )
+                            } else if val == 0 {
+                                let perSide = current.convertedToPerSide()
                                 try? snapshot.document.layers.setSizing(.equal(perSide.top), on: id)
                             } else {
-                                let perSide = ring.sizing.convertedToPerSide()
+                                let perSide = current.convertedToPerSide()
                                 try? snapshot.document.layers.setSizing(.perSide(perSide), on: id)
                             }
                         }
@@ -331,8 +335,8 @@ public struct EditorOptionAdjustViews: View {
                     Text("逐邊調整").tag(1)
                 }
                 .pickerStyle(.segmented)
-                .disabled(locked)
-                .opacity(locked ? 0.45 : 1)
+                .disabled(polaroidLocked)
+                .opacity(polaroidLocked ? 0.45 : 1)
             }
         )
     }
@@ -417,9 +421,11 @@ public struct EditorOptionAdjustViews: View {
             )
         }
         let perSide = ring.sizing.convertedToPerSide()
-        // 逐邊與邊框比例都用四邊滑桿；僅「四邊等距」(.equal) 用單滑桿。
-        if case .equal = ring.sizing {
-            return AnyView(equalWidthControls(perSide: perSide, id: id))
+        if ring.sizing.usesEqualWidthSlider {
+            let shown = ring.sizing.ratioSizing?.equalBorders == true
+                ? perSide.equalizedToNearest()
+                : perSide
+            return AnyView(equalWidthControls(perSide: shown, id: id))
         }
         return AnyView(perSideWidthControls(perSide: perSide, id: id))
     }

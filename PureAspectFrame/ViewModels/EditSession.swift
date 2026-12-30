@@ -95,10 +95,15 @@ public final class EditSession {
         let before = crop(for: id)
         let remapped = before.remappedAfterPhotoRotate90Clockwise()
         let orientedAspect = remapped.orientedPixelAspect(nativeAspect: nativeAspect)
-        let display = scene(for: id).display
+        let shown = scene(for: id)
+        let adjustment = authoringCropAdjustment(
+            display: shown.display,
+            panInScenePixels: .zero,
+            compositionQuarterTurns: shown.compositionQuarterTurns
+        )
         let clamped = invertCropTransform(
             currentCrop: remapped,
-            display: display,
+            display: adjustment.display,
             pixelAspect: orientedAspect,
             panTranslation: .zero,
             pinchFactor: 1.0

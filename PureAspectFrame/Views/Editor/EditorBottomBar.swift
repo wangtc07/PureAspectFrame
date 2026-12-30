@@ -399,9 +399,7 @@ public struct EditorBottomBar: View {
                 HStack(spacing: 20) {
                     ForEach(optionsForTarget(target), id: \.self) { opt in
                         let polaroid = session.displayedDocument.layers.isPolaroidCanvas
-                        let isRatio = borderSizingIsRatio(for: target)
-                        let locked = (polaroid && opt.isLockedByPolaroidCanvas)
-                            || (isRatio && opt == .borderPerSideOrEqual)
+                        let locked = polaroid && opt.isLockedByPolaroidCanvas
                         optionIconButton(
                             icon: iconForOption(opt),
                             label: labelForOption(opt),
@@ -542,14 +540,6 @@ public struct EditorBottomBar: View {
             case .split: return "切割"
             }
         }
-    }
-
-    private func borderSizingIsRatio(for target: ToolTarget) -> Bool {
-        let layers = session.displayedDocument.layers
-        if case .existing(.border(let id)) = target {
-            return layers.border(id)?.sizing.isRatio == true
-        }
-        return layers.borders.last?.sizing.isRatio == true
     }
 
     private func optionsForTarget(_ target: ToolTarget) -> [ActiveOption] {

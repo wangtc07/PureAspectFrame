@@ -189,7 +189,11 @@ public nonisolated struct FrameScene: Equatable, Sendable {
         let requested = EdgeFractions.widest(of: document.layers.borders)
         let driving = document.layers.borders.first { $0.sizing.isDriving }?.sizing.ratioSizing
         let canvasDrive = driving.map {
-            CanvasDrive(widthOverHeight: $0.widthOverHeight, fixedDisplay: $0.polaroidUnitDisplay)
+            CanvasDrive(
+                widthOverHeight: $0.widthOverHeight,
+                fixedDisplay: $0.polaroidUnitDisplay,
+                centersContent: $0.equalBorders
+            )
         }
         let kMax = largestUniformScale(edges: requested, photoAspect: photoAspect, canvasDrive: canvasDrive)
         let k = min(1, kMax)
@@ -206,7 +210,8 @@ public nonisolated struct FrameScene: Equatable, Sendable {
             edges: edges,
             photoAspect: photoAspect,
             longEdge: longEdge,
-            driven: driven
+            driven: driven,
+            centerContent: canvasDrive?.centersContent == true
         )
 
         unitCanvas = unit.canvas
@@ -356,7 +361,9 @@ private nonisolated struct EdgeFractions: Equatable {
     }
 
     init(_ sizing: BorderSizing, scale: Double) {
-        let edges = sizing.convertedToPerSide()
+        let edges = sizing.ratioSizing?.equalBorders == true
+            ? sizing.convertedToPerSide().equalizedToNearest()
+            : sizing.convertedToPerSide()
         top = edges.top.value / 100 * scale
         bottom = edges.bottom.value / 100 * scale
         left = edges.left.value / 100 * scale
@@ -380,6 +387,8 @@ private nonisolated struct UnitLayout {
 private nonisolated struct CanvasDrive {
     var widthOverHeight: Double
     var fixedDisplay: CGRect?
+    /// 邊框比例的等距：四邊先取最近厚度，再把相片在剩餘區域置中。
+    var centersContent: Bool
 }
 
 private nonisolated func roundToInt(_ value: Double) -> Int {
@@ -403,10 +412,17 @@ private nonisolated func unitLayout(
         let innerW = canvasW - edges.left - edges.right
         let innerH = canvasH - edges.top - edges.bottom
         guard innerW > 1e-9, innerH > 1e-9 else { return nil }
+        let center = canvasDrive.centersContent
         let display: CGRect
         if aspect >= innerW / innerH {
             let height = innerW / aspect
-            display = CGRect(x: edges.left, y: edges.top, width: innerW, height: height)
+            let slack = innerH - height
+            display = CGRect(
+                x: edges.left,
+                y: edges.top + (center ? slack / 2 : 0),
+                width: innerW,
+                height: height
+            )
         } else {
             let width = innerH * aspect
             let slack = innerW - width
@@ -527,7 +543,8 @@ private nonisolated func pixelLayout(
     edges: EdgeFractions,
     photoAspect: Double,
     longEdge: Int,
-    driven: Bool
+    driven: Bool,
+    centerContent: Bool
 ) -> PixelLayout {
     let aspect = photoAspect > 0 ? photoAspect : 1
     if driven {
@@ -566,7 +583,7 @@ private nonisolated func pixelLayout(
         )
         return PixelLayout(
             canvas: canvas,
-            display: fit(photoAspect: aspect, in: inner)
+            display: fit(photoAspect: aspect, in: inner, centered: centerContent)
         )
     }
 
@@ -596,7 +613,7 @@ private nonisolated func pixelLayout(
     )
 }
 
-private nonisolated func fit(photoAspect: Double, in inner: PixelRect) -> PixelRect {
+private nonisolated func fit(photoAspect: Double, in inner: PixelRect, centered: Bool) -> PixelRect {
     guard inner.width > 0, inner.height > 0 else {
         return PixelRect(x: inner.x, y: inner.y, width: 0, height: 0)
     }
@@ -610,12 +627,22 @@ private nonisolated func fit(photoAspect: Double, in inner: PixelRect) -> PixelR
         displayH = inner.height
         displayW = min(inner.width, max(1, roundToInt(Double(inner.height) * photoAspect)))
     }
-    var slack = inner.width - displayW
-    if slack % 2 != 0, displayW > 1 {
+    var slackX = inner.width - displayW
+    if slackX % 2 != 0, displayW > 1 {
         displayW -= 1
-        slack += 1
+        slackX += 1
     }
-    return PixelRect(x: inner.x + slack / 2, y: inner.y, width: displayW, height: displayH)
+    var slackY = inner.height - displayH
+    if centered, slackY % 2 != 0, displayH > 1 {
+        displayH -= 1
+        slackY += 1
+    }
+    return PixelRect(
+        x: inner.x + slackX / 2,
+        y: inner.y + (centered ? slackY / 2 : 0),
+        width: displayW,
+        height: displayH
+    )
 }
 
 private nonisolated func clampDisplay(_ display: PixelRect, to canvas: PixelRect) -> PixelRect {
@@ -712,9 +739,10 @@ private nonisolated func outerRect(
             pixelH = max(minH, roundToInt(Double(pixelW) / aspect))
         }
         let extraW = max(0, pixelW - minW)
+        let extraH = sizing.equalBorders ? max(0, pixelH - minH) : 0
         expanded = PixelRect(
             x: display.x - left - extraW / 2,
-            y: display.y - top,
+            y: display.y - top - extraH / 2,
             width: pixelW,
             height: pixelH
         )

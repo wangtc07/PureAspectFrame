@@ -405,12 +405,15 @@ struct MacStageGestureTests {
         #expect(QuickImportView.resolveEscAction(isCropping: false, isFullScreen: false) == .dismiss)
     }
 
-    @Test func testQuickImportStagePaddingSymmetricInFullScreen() {
+    @Test func testQuickImportStagePaddingKeepsTemplateRoomInFullScreen() {
         let fullScreenPadding = QuickImportView.stagePadding(isFullScreen: true, isBatchMode: false)
-        #expect(fullScreenPadding.top == fullScreenPadding.bottom)
         #expect(fullScreenPadding.top == 32)
+        #expect(fullScreenPadding.bottom == 96)
         #expect(fullScreenPadding.leading == 32)
         #expect(fullScreenPadding.trailing == 32)
+
+        let fullScreenBatchPadding = QuickImportView.stagePadding(isFullScreen: true, isBatchMode: true)
+        #expect(fullScreenBatchPadding.bottom == 130)
 
         let windowedSinglePadding = QuickImportView.stagePadding(isFullScreen: false, isBatchMode: false)
         #expect(windowedSinglePadding.top == 54)

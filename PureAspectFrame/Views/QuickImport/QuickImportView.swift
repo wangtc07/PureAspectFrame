@@ -88,10 +88,11 @@ public struct QuickImportView: View {
     public var onDismiss: (() -> Void)? = nil
 
     public static func stagePadding(isFullScreen: Bool, isBatchMode: Bool) -> EdgeInsets {
+        let bottom: CGFloat = isBatchMode ? 130 : 96
         if isFullScreen {
-            return EdgeInsets(top: 32, leading: 32, bottom: 32, trailing: 32)
+            return EdgeInsets(top: 32, leading: 32, bottom: bottom, trailing: 32)
         }
-        return EdgeInsets(top: 54, leading: 24, bottom: isBatchMode ? 130 : 96, trailing: 24)
+        return EdgeInsets(top: 54, leading: 24, bottom: bottom, trailing: 24)
     }
     
     public init(
@@ -281,17 +282,15 @@ public struct QuickImportView: View {
                 topNavigationBar
                     .opacity(hideChrome ? 0.0 : 1.0)
                     .offset(y: hideChrome ? -18 : 0)
+                    .allowsHitTesting(!hideChrome)
 
                 Spacer()
 
-                // 下方懸浮模板與批次膠卷（非全畫面、非裁切中且未隱藏時懸浮展示）
-                if !isFullScreen && !isQuickCropping {
+                // 下方模板列在視窗與全畫面都保留，裁切中才暫時收起。
+                if !isQuickCropping {
                     floatingBottomTemplatesBar
-                        .opacity(hideChrome ? 0.0 : 1.0)
-                        .offset(y: hideChrome ? 22 : 0)
                 }
             }
-            .allowsHitTesting(!hideChrome)
             .animation(.spring(response: 0.28, dampingFraction: 0.86), value: hideChrome)
         }
         .macDismissOnOutsideClick()
@@ -532,7 +531,7 @@ public struct QuickImportView: View {
 
             let canvasW: CGFloat = CGFloat(scene?.canvasSize.width ?? 0)
             let canvasH: CGFloat = CGFloat(scene?.canvasSize.height ?? 0)
-            let reservedBottom: CGFloat = isFullScreen ? 0 : (isBatchMode ? 140 : 100)
+            let reservedBottom: CGFloat = (isFullScreen && isQuickCropping) ? 0 : (isBatchMode ? 140 : 100)
             let placement: CanvasStageView.FitPlacement = (canvasW > 0 && canvasH > 0)
                 ? CanvasStageView.fitPlacement(
                     slotSize: geo.size,
@@ -1223,12 +1222,6 @@ public struct QuickImportView: View {
             confirmQuickCrop()
         }
         selectedPresetItem = preset
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            stageZoomScale = 1.0
-            stageBaseScale = 1.0
-            stageZoomOffset = .zero
-            stageBaseOffset = .zero
-        }
         renderCurrentPreview()
     }
 

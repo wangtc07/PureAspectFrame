@@ -51,6 +51,12 @@ public nonisolated struct EdgeValues<Value: Codable & Equatable & Sendable>: Cod
         }
     }
 
+    /// 等距以最靠近相片的一邊為準，四邊都用這個厚度。
+    public func equalizedToNearest() -> EdgeValues<Percent> where Value == Percent {
+        let nearest = Percent(min(top.value, bottom.value, left.value, right.value))
+        return EdgeValues(top: nearest, bottom: nearest, left: nearest, right: nearest)
+    }
+
     /// 全體構圖順時針 90°：上←左、右←上、下←右、左←下。
     public var rotated90Clockwise: EdgeValues<Value> {
         EdgeValues(top: left, bottom: right, left: bottom, right: top)
@@ -129,14 +135,14 @@ public nonisolated enum CanvasAspect: Equatable, Hashable, Sendable {
     public var polaroidImageMM: CGRect? {
         switch self {
         case .polaroidMini:
-            // 46×62；左右各 4，上 4，下 20
-            return CGRect(x: 4, y: 4, width: 46, height: 62)
+            // 46×62；左右各 4，上 6，下 18。左右比上方窄。
+            return CGRect(x: 4, y: 6, width: 46, height: 62)
         case .polaroidSquare:
-            // 62×62；左右各 5，上 5，下 19
-            return CGRect(x: 5, y: 5, width: 62, height: 62)
+            // 62×62；左右各 5，上 6，下 18。三種片幅的畫面高都是 62、片幅高都是 86。
+            return CGRect(x: 5, y: 6, width: 62, height: 62)
         case .polaroidWide:
-            // 99×62；左右各 4.5，上 4，下 20
-            return CGRect(x: 4.5, y: 4, width: 99, height: 62)
+            // 99×62；左右各 4.5，上 6，下 18。
+            return CGRect(x: 4.5, y: 6, width: 99, height: 62)
         default:
             return nil
         }
@@ -225,21 +231,34 @@ public nonisolated struct RatioSizing: Codable, Equatable, Sendable {
     public var role: RatioRole
     /// 長寬對調（例如 3:2 → 2:3）。舊資料沒有此欄時視為 false。
     public var rotated: Bool
+    /// 四邊使用同一厚度，並把相片在畫布內置中。厚度取四邊最小值。舊資料沒有此欄時視為逐邊。
+    public var equalBorders: Bool
 
     public init(
         aspect: CanvasAspect,
         minimum: EdgeValues<Percent>,
         role: RatioRole,
-        rotated: Bool = false
+        rotated: Bool = false,
+        equalBorders: Bool = false
     ) {
         self.aspect = aspect
         self.minimum = minimum
         self.role = role
         self.rotated = rotated
+        self.equalBorders = equalBorders
     }
 
     public var widthOverHeight: Double {
         aspect.widthOverHeight(rotated: rotated)
+    }
+
+    public func withEqualBorders(_ equal: Bool) -> RatioSizing {
+        var copy = self
+        copy.equalBorders = equal
+        if equal {
+            copy.minimum = minimum.equalizedToNearest()
+        }
+        return copy
     }
 
     public var polaroidUnitDisplay: CGRect? {
@@ -247,7 +266,7 @@ public nonisolated struct RatioSizing: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case aspect, minimum, role, rotated
+        case aspect, minimum, role, rotated, equalBorders
     }
 
     public init(from decoder: Decoder) throws {
@@ -256,6 +275,7 @@ public nonisolated struct RatioSizing: Codable, Equatable, Sendable {
         minimum = try container.decode(EdgeValues<Percent>.self, forKey: .minimum)
         role = try container.decode(RatioRole.self, forKey: .role)
         rotated = try container.decodeIfPresent(Bool.self, forKey: .rotated) ?? false
+        equalBorders = try container.decodeIfPresent(Bool.self, forKey: .equalBorders) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -264,6 +284,7 @@ public nonisolated struct RatioSizing: Codable, Equatable, Sendable {
         try container.encode(minimum, forKey: .minimum)
         try container.encode(role, forKey: .role)
         try container.encode(rotated, forKey: .rotated)
+        try container.encode(equalBorders, forKey: .equalBorders)
     }
 }
 
@@ -277,7 +298,20 @@ public nonisolated enum BorderSizing: Codable, Equatable, Sendable {
         return false
     }
 
-    /// 等距取上邊。逐邊 (上 7、下 9、左 3、右 4) 因此得到 7。
+    /// 單一寬度滑桿：直接邊寬的四邊等距，或邊框比例裡的等距。
+    public var usesEqualWidthSlider: Bool {
+        switch self {
+        case .equal:
+            return true
+        case .ratio(let sizing):
+            return sizing.equalBorders
+        case .perSide:
+            return false
+        }
+    }
+
+    /// 直接邊寬的等距沿用上邊。逐邊 (上 7、下 9、左 3、右 4) 因此得到 7。
+    /// 邊框比例的等距改走 `equalizedToNearest()`，取最靠近相片的一邊。
     public func convertedToEqual() -> Percent {
         convertedToPerSide().top
     }

@@ -626,11 +626,16 @@ public struct CanvasStageView: View {
                 let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) }
                     ?? CGSize(width: scene.display.width, height: scene.display.height)
                 let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
+                let adjustment = authoringCropAdjustment(
+                    display: scene.display,
+                    panInScenePixels: panInPixels,
+                    compositionQuarterTurns: scene.compositionQuarterTurns
+                )
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: current.scale, offsetX: base.offsetX, offsetY: base.offsetY),
-                    display: scene.display,
+                    display: adjustment.display,
                     pixelAspect: pixelAspect,
-                    panTranslation: panInPixels,
+                    panTranslation: adjustment.pan,
                     pinchFactor: 1.0
                 )
                 var transaction = Transaction()
@@ -661,9 +666,14 @@ public struct CanvasStageView: View {
                 let photoSize = currentPhotoCGImage.map { CGSize(width: $0.width, height: $0.height) }
                     ?? CGSize(width: scene.display.width, height: scene.display.height)
                 let pixelAspect = photoSize.height > 0 ? Double(photoSize.width) / Double(photoSize.height) : 1.0
+                let adjustment = authoringCropAdjustment(
+                    display: scene.display,
+                    panInScenePixels: .zero,
+                    compositionQuarterTurns: scene.compositionQuarterTurns
+                )
                 let updated = invertCropTransform(
                     currentCrop: CropTransform(scale: base.scale, offsetX: current.offsetX, offsetY: current.offsetY),
-                    display: scene.display,
+                    display: adjustment.display,
                     pixelAspect: pixelAspect,
                     panTranslation: .zero,
                     pinchFactor: val

@@ -414,7 +414,13 @@ public struct MacEditorInspectorView: View {
                         performImmediateEdit { snapshot in
                             let minVal = ring.sizing.convertedToPerSide()
                             let role: RatioRole = (snapshot.document.layers.driverID == nil || snapshot.document.layers.driverID == ring.id) ? .drives : .detached
-                            let sizing = RatioSizing(aspect: .r1x1, minimum: minVal, role: role)
+                            let wasEqual = if case .equal = ring.sizing { true } else { false }
+                            let sizing = RatioSizing(
+                                aspect: .r1x1,
+                                minimum: wasEqual ? minVal.equalizedToNearest() : minVal,
+                                role: role,
+                                equalBorders: wasEqual
+                            )
                             try? snapshot.document.layers.setSizing(.ratio(sizing), on: ring.id)
                         }
                     }
@@ -474,24 +480,9 @@ public struct MacEditorInspectorView: View {
                             }
                         }
                     }
+                    equalOrPerSideControls(ring: ring, perSide: perSide, polaroidLocked: polaroidLocked)
                 } else {
-                    // 3. 當選「直接設定邊寬」時顯示「四邊等距 vs 逐邊調整」
-                    let isEqual: Bool = {
-                        if case .equal = ring.sizing { return true }
-                        return false
-                    }()
-                    HStack(spacing: 6) {
-                        matteOptionPill(title: "四邊等距", isSelected: isEqual, disabled: polaroidLocked) {
-                            performImmediateEdit { snapshot in
-                                try? snapshot.document.layers.setSizing(.equal(perSide.top), on: ring.id)
-                            }
-                        }
-                        matteOptionPill(title: "逐邊調整", isSelected: !isEqual, disabled: polaroidLocked) {
-                            performImmediateEdit { snapshot in
-                                try? snapshot.document.layers.setSizing(.perSide(perSide), on: ring.id)
-                            }
-                        }
-                    }
+                    equalOrPerSideControls(ring: ring, perSide: perSide, polaroidLocked: polaroidLocked)
                 }
 
                 // 4. 寬度滑桿（Lightroom 風格左標籤 + 中滑桿 + 右霧面數值框）
@@ -499,13 +490,16 @@ public struct MacEditorInspectorView: View {
                     Text("拍立得圖窗尺寸已固定")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                } else if case .equal = ring.sizing {
+                } else if ring.sizing.usesEqualWidthSlider {
+                    let equalEdge = ring.sizing.ratioSizing?.equalBorders == true
+                        ? perSide.equalizedToNearest().top
+                        : perSide.top
                     matteSliderRow(
                         label: "四邊寬度",
-                        value: perSide.top.value,
+                        value: equalEdge.value,
                         range: BorderWidthStep.range,
                         step: BorderWidthStep.step,
-                        valueText: "\(BorderWidthStep.label(perSide.top.value))%"
+                        valueText: "\(BorderWidthStep.label(equalEdge.value))%"
                     ) { newVal in
                         applyBorderWidth(BorderWidthStep.snapped(newVal), id: ring.id)
                     } onEnded: {
@@ -1621,6 +1615,37 @@ public struct MacEditorInspectorView: View {
                   updated.regions.indices.contains(regionIndex) else { return }
             updated.regions[regionIndex].alignment = alignment
             snapshot.document.layers.setInfo(updated, at: slot)
+        }
+    }
+
+    @ViewBuilder
+    private func equalOrPerSideControls(
+        ring: BorderRing,
+        perSide: EdgeValues<Percent>,
+        polaroidLocked: Bool
+    ) -> some View {
+        let isEqual = ring.sizing.usesEqualWidthSlider
+        HStack(spacing: 6) {
+            matteOptionPill(title: "四邊等距", isSelected: isEqual, disabled: polaroidLocked) {
+                performImmediateEdit { snapshot in
+                    guard let current = snapshot.document.layers.border(ring.id)?.sizing else { return }
+                    if case .ratio(let sizing) = current {
+                        try? snapshot.document.layers.setSizing(.ratio(sizing.withEqualBorders(true)), on: ring.id)
+                    } else {
+                        try? snapshot.document.layers.setSizing(.equal(perSide.top), on: ring.id)
+                    }
+                }
+            }
+            matteOptionPill(title: "逐邊調整", isSelected: !isEqual, disabled: polaroidLocked) {
+                performImmediateEdit { snapshot in
+                    guard let current = snapshot.document.layers.border(ring.id)?.sizing else { return }
+                    if case .ratio(let sizing) = current {
+                        try? snapshot.document.layers.setSizing(.ratio(sizing.withEqualBorders(false)), on: ring.id)
+                    } else {
+                        try? snapshot.document.layers.setSizing(.perSide(perSide), on: ring.id)
+                    }
+                }
+            }
         }
     }
 

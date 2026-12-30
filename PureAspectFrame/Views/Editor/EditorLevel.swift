@@ -21,7 +21,7 @@ public enum ActiveOption: Hashable, Equatable {
 
     // 邊框選項
     case borderSizingType     // 邊寬方式（邊框比例 / 直接設定邊寬）
-    case borderPerSideOrEqual // 等距或逐邊 (只在直接設定邊寬)
+    case borderPerSideOrEqual // 等距或逐邊（直接邊寬與邊框比例都可設定）
     case borderCanvasAspect   // 畫布比例與連結 (只在邊框比例)
     case borderWidth          // 寬度 (滑桿)
     case borderColor          // 顏色

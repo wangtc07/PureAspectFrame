@@ -99,6 +99,33 @@ public nonisolated func invertInfoSpacingDrag(
     document.layers.setInfo(updated, at: slot)
 }
 
+/// 構圖旋轉後，畫面拖曳要先轉回作者座標。裁切位移是相對旋轉前的顯示窗。
+public nonisolated func authoringCropAdjustment(
+    display: PixelRect,
+    panInScenePixels: CGPoint,
+    compositionQuarterTurns: Int
+) -> (display: PixelRect, pan: CGPoint) {
+    let turns = ((compositionQuarterTurns % 4) + 4) % 4
+    let authoring = PixelRect(
+        x: 0,
+        y: 0,
+        width: turns % 2 == 0 ? display.width : display.height,
+        height: turns % 2 == 0 ? display.height : display.width
+    )
+    let pan: CGPoint
+    switch turns {
+    case 1:
+        pan = CGPoint(x: panInScenePixels.y, y: -panInScenePixels.x)
+    case 2:
+        pan = CGPoint(x: -panInScenePixels.x, y: -panInScenePixels.y)
+    case 3:
+        pan = CGPoint(x: -panInScenePixels.y, y: panInScenePixels.x)
+    default:
+        pan = panInScenePixels
+    }
+    return (authoring, pan)
+}
+
 /// photo pinch/pan modifies only that photo's crop (clamped so image covers display).
 public nonisolated func invertCropTransform(
     currentCrop: CropTransform,

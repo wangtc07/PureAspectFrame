@@ -50,6 +50,46 @@ struct FrameSceneTests {
         #expect(slack.2 > 250)
     }
 
+    @Test func ratioEqualBordersUseNearestSideAndCenterThePhoto() throws {
+        var stack = LayerStack()
+        _ = try stack.addBorder(
+            color: .white,
+            sizing: .ratio(RatioSizing(
+                aspect: .r1x1,
+                minimum: EdgeValues(
+                    top: Percent(7),
+                    bottom: Percent(9),
+                    left: Percent(3),
+                    right: Percent(4)
+                ),
+                role: .drives,
+                equalBorders: true
+            ))
+        )
+        let scene = FrameScene(document: FrameDocument(layers: stack), photoPixelSize: landscape)
+        let top = scene.display.y
+        let bottom = scene.canvasSize.height - scene.display.maxY
+        let left = scene.display.x
+        let right = scene.canvasSize.width - scene.display.maxX
+        #expect(abs(top - bottom) <= 1)
+        #expect(left == right)
+        #expect(left < top)
+        #expect(scene.ringFrames.first?.top == top)
+        #expect(scene.ringFrames.first?.bottom == bottom)
+        #expect(scene.ringFrames.first?.outer == scene.canvasSize)
+
+        let preserved = BorderSizing.perSide(EdgeValues(
+            top: Percent(7),
+            bottom: Percent(9),
+            left: Percent(3),
+            right: Percent(4)
+        )).convertedToPerSide().equalizedToNearest()
+        #expect(preserved.top.value == 3)
+        #expect(preserved.left.value == 3)
+        #expect(preserved.bottom.value == 3)
+        #expect(preserved.right.value == 3)
+    }
+
     @Test func w3DriverFollowerAndAspectChange() throws {
         var stack = LayerStack()
         let driver = try stack.addBorder(color: .white, sizing: ratio(.r1x1, minimum: 5, role: .drives))
@@ -95,6 +135,39 @@ struct FrameSceneTests {
         #expect(abs(rotated.unitCanvas.width / rotated.unitCanvas.height - 2.0 / 3.0) < 1e-6)
     }
 
+    @Test func compositionRotationLetsCropDragFollowTheVisibleOverflow() throws {
+        var stack = LayerStack()
+        _ = try stack.addBorder(color: .white, sizing: ratio(.r4x5, minimum: 5, role: .drives))
+        let document = FrameDocument(layers: stack, compositionQuarterTurns: 1)
+        let photo = CGSize(width: 6000, height: 4000)
+        let resting = FrameScene(document: document, photoPixelSize: photo, crop: .identity)
+        let adjustment = authoringCropAdjustment(
+            display: resting.display,
+            panInScenePixels: CGPoint(x: 0, y: 80),
+            compositionQuarterTurns: resting.compositionQuarterTurns
+        )
+        let moved = invertCropTransform(
+            currentCrop: .identity,
+            display: adjustment.display,
+            pixelAspect: 1.5,
+            panTranslation: adjustment.pan,
+            pinchFactor: 1
+        )
+        #expect(abs(moved.offsetX) > 0.01)
+        let dragged = FrameScene(document: document, photoPixelSize: photo, crop: moved)
+        #expect(dragged.imageRect.origin != resting.imageRect.origin)
+
+        let ignored = invertCropTransform(
+            currentCrop: .identity,
+            display: resting.display,
+            pixelAspect: 1.5,
+            panTranslation: CGPoint(x: 0, y: 80),
+            pinchFactor: 1
+        )
+        let unchanged = FrameScene(document: document, photoPixelSize: photo, crop: ignored)
+        #expect(unchanged.imageRect == resting.imageRect)
+    }
+
     @Test func polaroidMiniLocksImageWindowToFilmGeometry() throws {
         var stack = LayerStack()
         let id = try stack.addBorder(
@@ -105,15 +178,16 @@ struct FrameSceneTests {
         #expect(stack.border(id)?.sizing.ratioSizing?.aspect == .polaroidMini)
         #expect(abs(scene.unitCanvas.width / scene.unitCanvas.height - 54.0 / 86.0) < 1e-6)
         #expect(abs(scene.unitDisplay.minX - 4.0 / 86.0) < 1e-6)
-        #expect(abs(scene.unitDisplay.minY - 4.0 / 86.0) < 1e-6)
+        #expect(abs(scene.unitDisplay.minY - 6.0 / 86.0) < 1e-6)
+        #expect(scene.unitDisplay.minX < scene.unitDisplay.minY)
         #expect(abs(scene.unitDisplay.width - 46.0 / 86.0) < 1e-6)
         #expect(abs(scene.unitDisplay.height - 62.0 / 86.0) < 1e-6)
-        // 下邊厚白邊：片幅高的約 20/86，不受邊寬 20% 最小值影響。
+        // 下邊厚白邊 18/86，是上邊 6/86 的三倍，不受邊寬 20% 最小值影響。
         #expect(scene.unitDisplay.maxY < 0.8)
         #expect(scene.ringFrames.first?.outer == scene.canvasSize)
         let bottom = scene.canvasSize.height - scene.display.maxY
         let top = scene.display.y
-        #expect(bottom > top * 3)
+        #expect(bottom >= top * 3)
     }
 
     @Test func w4SamplesStayPutWhenNestedRingsMove() throws {
